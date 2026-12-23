@@ -1,0 +1,10 @@
+{
+  "name": "LifelineX — Proactive AI Emergency Check-In Agent",
+  "short_name": "LifelineX",
+  "description": "911 waits for you to call. We call you first. Multi-hazard AI safety check-in calls for floods, heatwaves, storms, wildfire smoke, and elderly wellness.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#050b16",
+  "theme_color": "#0ea5e9",
+  "icons": []
+}
