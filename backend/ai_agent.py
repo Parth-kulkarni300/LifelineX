@@ -86,7 +86,7 @@ def get_active_provider() -> Tuple[str, str]:
     if os.getenv("GEMINI_API_KEY", "").strip():
         return "gemini", os.getenv("GEMINI_MODEL", "gemini-2.0-flash").strip()
     if os.getenv("GROQ_API_KEY", "").strip():
-        return "groq", os.getenv("GROQ_MODEL", "llama-3.3-70b-versatile").strip()
+        return "groq", os.getenv("GROQ_MODEL", "qwen/qwen3.8-27b").strip()
     if os.getenv("OPENAI_API_KEY", "").strip():
         return "openai", os.getenv("OPENAI_MODEL", "gpt-4o-mini").strip()
     return "fallback", "deterministic-local-rules"
