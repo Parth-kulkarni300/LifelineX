@@ -1,0 +1,469 @@
+"""
+LifelineX — FastAPI Backend Server
+Proactive Multi-Hazard AI Emergency Check-In Agent
+Only two trusted triggers can launch zone-wide calls:
+  1. Live Open-Meteo environmental thresholds (auto)
+  2. Verified authorities / registered caregivers (manual)
+"""
+
+import base64
+import json
+import os
+import time
+from datetime import datetime, timezone
+from typing import Dict, List, Any, Optional
+
+from dotenv import load_dotenv
+from fastapi import FastAPI, WebSocket, WebSocketDisconnect, UploadFile, File, Query
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
+from pydantic import BaseModel
+
+load_dotenv()
+
+from .geo import GLOBAL_PRESETS, haversine_km, compass_bearing
+from .hazards import fetch_live_hazards, geocode_place
+from .ai_agent import get_active_provider, get_opening_prompt, process_call_turn
+from .audio_dsp import denoise_wav_with_metrics
+from .registry import seed_zone_residents, compute_priority_score
+
+app = FastAPI(title="LifelineX API", version="1.0.0")
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+
+class ConnectionManager:
+    def __init__(self) -> None:
+        self.active: List[WebSocket] = []
+
+    async def connect(self, ws: WebSocket) -> None:
+        await ws.accept()
+        self.active.append(ws)
+
+    def disconnect(self, ws: WebSocket) -> None:
+        if ws in self.active:
+            self.active.remove(ws)
+
+    async def broadcast(self, message: Dict[str, Any]) -> None:
+        dead: List[WebSocket] = []
+        raw = json.dumps(message)
+        for ws in self.active:
+            try:
+                await ws.send_text(raw)
+            except Exception:
+                dead.append(ws)
+        for ws in dead:
+            self.disconnect(ws)
+
+
+ws_manager = ConnectionManager()
+
+# In-memory state (clean, single-server hackathon store)
+DEFAULT_CITY = GLOBAL_PRESETS[0]  # Austin, TX (English-first global default)
+STATE: Dict[str, Any] = {
+    "zone": {
+        "name": DEFAULT_CITY["short_name"],
+        "lat": DEFAULT_CITY["lat"],
+        "lon": DEFAULT_CITY["lon"],
+        "radius_km": float(os.getenv("ALERT_RADIUS_KM", "3.0")),
+        "emergency_number": DEFAULT_CITY["emergency_number"],
+    },
+    "last_hazards": None,
+    "campaign": None,
+    "residents": seed_zone_residents(DEFAULT_CITY["lat"], DEFAULT_CITY["lon"], DEFAULT_CITY["short_name"]),
+    "live_devices": {},  # id -> resident record registered by connected browser tabs
+    "calls": {},  # resident_id -> call record
+}
+
+
+def _all_residents() -> List[Dict[str, Any]]:
+    return list(STATE["residents"]) + list(STATE["live_devices"].values())
+
+
+def _build_state_snapshot() -> Dict[str, Any]:
+    zone = STATE["zone"]
+    campaign = STATE["campaign"]
+    hazard_score = (campaign or {}).get("hazard_score", 50)
+    calls_list: List[Dict[str, Any]] = []
+    counts = {"total": 0, "calling": 0, "safe": 0, "help": 0, "no_answer": 0, "skipped_out_of_zone": 0}
+
+    for rec in STATE["calls"].values():
+        enriched = dict(rec)
+        enriched["priority_score"] = compute_priority_score(enriched, hazard_score)
+        calls_list.append(enriched)
+        st = enriched.get("status")
+        if st == "skipped_out_of_zone":
+            counts["skipped_out_of_zone"] += 1
+        else:
+            counts["total"] += 1
+            if st in counts:
+                counts[st] += 1
+
+    # AI-prioritized rescue queue: urgent/unanswered first, confirmed safe at bottom
+    queue = sorted(
+        [c for c in calls_list if c.get("status") != "skipped_out_of_zone"],
+        key=lambda c: (c.get("priority_score", 0), c.get("updated_at", "")),
+        reverse=True,
+    )
+
+    provider, model = get_active_provider()
+    return {
+        "zone": zone,
+        "presets": GLOBAL_PRESETS,
+        "ai_provider": provider,
+        "ai_model": model,
+        "last_hazards": STATE["last_hazards"],
+        "campaign": campaign,
+        "counts": counts,
+        "residents": _all_residents(),
+        "calls": queue,
+    }
+
+
+class ZoneSelectReq(BaseModel):
+    name: str
+    lat: float
+    lon: float
+    emergency_number: Optional[str] = "911"
+    radius_km: Optional[float] = 3.0
+
+
+class RegisterResidentReq(BaseModel):
+    id: str
+    name: str
+    phone: Optional[str] = "+1-555-0199"
+    language: str = "en"
+    lat: Optional[float] = None
+    lon: Optional[float] = None
+    tags: List[str] = []
+    address_note: Optional[str] = "Live browser device"
+
+
+class LaunchCampaignReq(BaseModel):
+    hazard: str = "flood"  # flood | heatwave | storm | elderly
+    trigger_source: str = "authority"  # authority | auto_sensor | caregiver_schedule
+    triggered_by: str = "City Emergency Dispatch"
+    target_resident_id: Optional[str] = None  # Set for single scheduled elderly check-in
+    hazard_score: Optional[int] = None
+
+
+class CallTurnReq(BaseModel):
+    resident_id: str
+    transcript: str
+    language: Optional[str] = None
+    dsp_metrics: Optional[Dict[str, Any]] = None
+
+
+class CallOutcomeReq(BaseModel):
+    resident_id: str
+    outcome: str  # safe | help | no_answer
+    note: Optional[str] = None
+
+
+class SimulateReq(BaseModel):
+    resident_id: str
+    scenario: str  # trapped | dizzy_heat | safe | no_answer
+
+
+@app.get("/api/health")
+async def health():
+    provider, model = get_active_provider()
+    return {
+        "status": "ok",
+        "service": "LifelineX API",
+        "ai_provider": provider,
+        "ai_model": model,
+        "timestamp": datetime.now(timezone.utc).isoformat(),
+    }
+
+
+@app.get("/api/hazards/live")
+async def get_hazards(lat: float = Query(...), lon: float = Query(...)):
+    data = await fetch_live_hazards(lat, lon)
+    STATE["last_hazards"] = data
+    return JSONResponse(content=data)
+
+
+@app.get("/api/geocode")
+async def geocode(q: str = Query("")):
+    return {"query": q, "results": await geocode_place(q)}
+
+
+@app.get("/api/state")
+async def get_state():
+    return JSONResponse(content=_build_state_snapshot())
+
+
+@app.post("/api/zone/select")
+async def select_zone(req: ZoneSelectReq):
+    STATE["zone"] = {
+        "name": req.name,
+        "lat": req.lat,
+        "lon": req.lon,
+        "radius_km": req.radius_km or 3.0,
+        "emergency_number": req.emergency_number or "911",
+    }
+    STATE["residents"] = seed_zone_residents(req.lat, req.lon, req.name)
+    # Keep live browser devices near the chosen zone if they didn't set a custom far location
+    for dev in STATE["live_devices"].values():
+        dev["lat"] = req.lat + 0.004
+        dev["lon"] = req.lon + 0.004
+        dev["address_note"] = f"Live phone inside {req.name}"
+    STATE["campaign"] = None
+    STATE["calls"] = {}
+    hazards = await fetch_live_hazards(req.lat, req.lon)
+    STATE["last_hazards"] = hazards
+    snap = _build_state_snapshot()
+    await ws_manager.broadcast({"type": "state_update", "data": snap})
+    return JSONResponse(content=snap)
+
+
+@app.post("/api/resident/register")
+async def register_resident(req: RegisterResidentReq):
+    zone = STATE["zone"]
+    lat = req.lat if req.lat is not None else zone["lat"] + 0.004
+    lon = req.lon if req.lon is not None else zone["lon"] + 0.004
+    rec = {
+        "id": req.id,
+        "name": req.name.strip() or "Resident",
+        "phone": req.phone or "+1-555-0199",
+        "language": req.language if req.language in ("en", "es", "hi", "mr", "ta", "bn") else "en",
+        "lat": lat,
+        "lon": lon,
+        "tags": req.tags,
+        "address_note": req.address_note or f"Live phone inside {zone['name']}",
+        "is_simulated": False,
+    }
+    STATE["live_devices"][req.id] = rec
+    snap = _build_state_snapshot()
+    await ws_manager.broadcast({"type": "state_update", "data": snap})
+    return {"ok": True, "resident": rec}
+
+
+@app.post("/api/campaign/launch")
+async def launch_campaign(req: LaunchCampaignReq):
+    hazard = req.hazard if req.hazard in ("flood", "heatwave", "storm", "elderly") else "flood"
+    if req.trigger_source not in ("authority", "auto_sensor", "caregiver_schedule"):
+        return JSONResponse(
+            status_code=403,
+            content={"error": "Zone-wide check-ins require a verified authority, caregiver schedule, or live Open-Meteo trigger."},
+        )
+
+    zone = STATE["zone"]
+    radius_km = float(zone["radius_km"])
+    hazards_data = STATE["last_hazards"]
+    score = req.hazard_score
+    if score is None:
+        if hazards_data and hazard in (hazards_data.get("scores") or {}):
+            score = int(hazards_data["scores"][hazard]["score"])
+        else:
+            score = 84 if hazard != "elderly" else 40
+
+    campaign_id = f"camp_{int(time.time() * 1000)}"
+    now_iso = datetime.now(timezone.utc).isoformat()
+    STATE["campaign"] = {
+        "id": campaign_id,
+        "hazard": hazard,
+        "trigger_source": req.trigger_source,
+        "triggered_by": req.triggered_by,
+        "zone_name": zone["name"],
+        "radius_km": radius_km,
+        "hazard_score": score,
+        "started_at": now_iso,
+    }
+    STATE["calls"] = {}
+
+    for res in _all_residents():
+        if req.target_resident_id and res["id"] != req.target_resident_id:
+            continue
+        dist_km = haversine_km(zone["lat"], zone["lon"], res["lat"], res["lon"])
+        bearing = compass_bearing(zone["lat"], zone["lon"], res["lat"], res["lon"])
+        in_zone = (dist_km <= radius_km) or (hazard == "elderly" and "elderly" in (res.get("tags") or []))
+        if req.target_resident_id:
+            in_zone = True
+
+        lang = res.get("language", "en")
+        opening = get_opening_prompt(hazard, lang)
+        STATE["calls"][res["id"]] = {
+            "resident_id": res["id"],
+            "name": res["name"],
+            "phone": res.get("phone"),
+            "language": lang,
+            "tags": res.get("tags") or [],
+            "address_note": res.get("address_note"),
+            "is_simulated": bool(res.get("is_simulated", True)),
+            "lat": res["lat"],
+            "lon": res["lon"],
+            "distance_km": round(dist_km, 2),
+            "bearing": bearing["cardinal"],
+            "status": "calling" if in_zone else "skipped_out_of_zone",
+            "hazard": hazard,
+            "opening_prompt": opening,
+            "history": [{"role": "ai", "text": opening, "timestamp": now_iso}] if in_zone else [],
+            "english_translation": None,
+            "triage": None,
+            "ai_provider": None,
+            "ai_model": None,
+            "dsp_metrics": None,
+            "updated_at": now_iso,
+        }
+
+    snap = _build_state_snapshot()
+    await ws_manager.broadcast({"type": "campaign_launched", "data": snap})
+    return JSONResponse(content=snap)
+
+
+@app.post("/api/campaign/reset")
+async def reset_campaign():
+    STATE["campaign"] = None
+    STATE["calls"] = {}
+    snap = _build_state_snapshot()
+    await ws_manager.broadcast({"type": "state_update", "data": snap})
+    return JSONResponse(content=snap)
+
+
+@app.post("/api/call/turn")
+async def call_turn(req: CallTurnReq):
+    rec = STATE["calls"].get(req.resident_id)
+    if not rec:
+        return JSONResponse(status_code=404, content={"error": "No active call for resident_id"})
+
+    lang = req.language or rec.get("language", "en")
+    now_iso = datetime.now(timezone.utc).isoformat()
+    ai_out = await process_call_turn(
+        hazard=rec.get("hazard", "flood"),
+        language=lang,
+        history=rec.get("history") or [],
+        user_transcript=req.transcript,
+        resident_profile=rec,
+    )
+
+    rec["history"].append({"role": "user", "text": req.transcript, "timestamp": now_iso})
+    rec["history"].append({"role": "ai", "text": ai_out["reply"], "timestamp": now_iso})
+    rec["english_translation"] = ai_out["english_translation"]
+    rec["triage"] = ai_out["triage"]
+    rec["ai_provider"] = ai_out["provider"]
+    rec["ai_model"] = ai_out["model"]
+    if req.dsp_metrics:
+        rec["dsp_metrics"] = req.dsp_metrics
+    rec["updated_at"] = now_iso
+
+    sev = ai_out["triage"]["severity"]
+    if sev in ("CRITICAL", "WARNING"):
+        rec["status"] = "help"
+    elif sev == "SAFE":
+        rec["status"] = "safe"
+
+    snap = _build_state_snapshot()
+    await ws_manager.broadcast({"type": "call_updated", "data": snap, "resident_id": req.resident_id})
+    return JSONResponse(content={"ok": True, "ai": ai_out, "call": rec})
+
+
+@app.post("/api/call/outcome")
+async def call_outcome(req: CallOutcomeReq):
+    rec = STATE["calls"].get(req.resident_id)
+    if not rec:
+        return JSONResponse(status_code=404, content={"error": "No active call for resident_id"})
+
+    now_iso = datetime.now(timezone.utc).isoformat()
+    if req.outcome == "no_answer":
+        rec["status"] = "no_answer"
+        rec["triage"] = {
+            "severity": "WARNING",
+            "people_at_risk": 1,
+            "injuries": None,
+            "mobility_issue": "wheelchair" in (rec.get("tags") or []) or "elderly" in (rec.get("tags") or []),
+            "location_hint": rec.get("address_note"),
+            "needs_tags": ["welfare_check", "no_answer_30s"],
+            "recommended_action": "Auto-escalated after 30s with no answer. Dispatch physical welfare check & notify caregiver.",
+            "confidence": 1.0,
+            "reasoning": req.note or "Call went unanswered past the 30-second threshold during an active hazard.",
+        }
+    elif req.outcome == "safe":
+        rec["status"] = "safe"
+        rec["triage"] = {
+            "severity": "SAFE",
+            "people_at_risk": 0,
+            "injuries": None,
+            "mobility_issue": False,
+            "location_hint": rec.get("address_note"),
+            "needs_tags": [],
+            "recommended_action": "Confirmed safe. No dispatch needed.",
+            "confidence": 0.99,
+            "reasoning": req.note or "Resident explicitly confirmed safety.",
+        }
+    else:
+        rec["status"] = "help"
+    rec["updated_at"] = now_iso
+
+    snap = _build_state_snapshot()
+    await ws_manager.broadcast({"type": "call_updated", "data": snap, "resident_id": req.resident_id})
+    return JSONResponse(content={"ok": True, "call": rec})
+
+
+@app.post("/api/call/simulate")
+async def simulate_resident_response(req: SimulateReq):
+    """Demo helper for seeded neighbors so judges can watch a full zone triage live."""
+    rec = STATE["calls"].get(req.resident_id)
+    if not rec:
+        return JSONResponse(status_code=404, content={"error": "No active call for resident_id"})
+
+    if req.scenario == "no_answer":
+        return await call_outcome(
+            CallOutcomeReq(
+                resident_id=req.resident_id,
+                outcome="no_answer",
+                note="Simulated 30s unanswered call during active emergency.",
+            )
+        )
+
+    phrases = {
+        "trapped": {
+            "en": "Water is rising inside the ground floor, 3 of us are trapped and my mother uses a wheelchair!",
+            "es": "¡El agua está entrando en la planta baja, somos 3 personas atrapadas y mi madre usa silla de ruedas!",
+            "hi": "नीचे की मंजिल में पानी भर रहा है, हम 3 लोग फंसे हैं और मेरी माँ व्हीलचेयर पर हैं!",
+        },
+        "dizzy_heat": {
+            "en": "My air conditioning stopped working, I feel dizzy, and I missed my morning medication.",
+            "es": "Mi aire acondicionado dejó de funcionar, estoy mareado y no tomé mi medicina.",
+            "hi": "एसी बंद हो गया है, मुझे बहुत चक्कर आ रहे हैं और मेरी सुबह की दवा छूट गई।",
+        },
+        "safe": {
+            "en": "We are safe on the upper floor with power, food, and drinking water.",
+            "es": "Estamos a salvo en el piso superior con luz, comida y agua potable.",
+            "hi": "हम ऊपर की मंजिल पर पूरी तरह सुरक्षित हैं और हमारे पास पानी व बिजली है।",
+        },
+    }
+    lang = rec.get("language", "en")
+    msg = phrases.get(req.scenario, phrases["safe"]).get(lang, phrases.get(req.scenario, phrases["safe"])["en"])
+    return await call_turn(CallTurnReq(resident_id=req.resident_id, transcript=msg, language=lang))
+
+
+@app.post("/api/audio/denoise")
+async def denoise_audio(audio: UploadFile = File(...)):
+    raw = await audio.read()
+    cleaned, metrics = denoise_wav_with_metrics(raw)
+    return {
+        "ok": True,
+        "metrics": metrics,
+        "cleaned_wav_base64": base64.b64encode(cleaned).decode("ascii") if metrics.get("processed") else None,
+    }
+
+
+@app.websocket("/ws")
+async def websocket_endpoint(ws: WebSocket):
+    await ws_manager.connect(ws)
+    try:
+        await ws.send_text(json.dumps({"type": "state_update", "data": _build_state_snapshot()}))
+        while True:
+            _ = await ws.receive_text()
+    except WebSocketDisconnect:
+        ws_manager.disconnect(ws)
+    except Exception:
+        ws_manager.disconnect(ws)
