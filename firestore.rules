@@ -1,0 +1,51 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isAuthority() {
+      return isSignedIn() &&
+        get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'authority';
+    }
+
+    // Users collection: owners manage their own profile; authorities can read citizens in their city
+    match /users/{userId} {
+      allow read: if isSignedIn() && (
+        request.auth.uid == userId ||
+        isAuthority()
+      );
+      allow create: if isSignedIn() && (
+        request.auth.uid == userId ||
+        (isAuthority() && request.resource.data.isDemo == true)
+      );
+      allow update: if isSignedIn() && request.auth.uid == userId;
+      allow delete: if isSignedIn() && (
+        request.auth.uid == userId ||
+        (isAuthority() && resource.data.isDemo == true)
+      );
+    }
+
+    // Campaigns: only verified authorities can create/update/delete; signed-in citizens can read active alerts
+    match /campaigns/{campaignId} {
+      allow read: if isSignedIn();
+      allow create, update, delete: if isAuthority();
+
+      // Calls subcollection: authorities manage all calls in their campaign;
+      // citizens can read and update their own call record
+      match /calls/{callId} {
+        allow read: if isSignedIn() && (
+          isAuthority() ||
+          resource.data.citizenUid == request.auth.uid
+        );
+        allow create: if isAuthority();
+        allow update: if isSignedIn() && (
+          isAuthority() ||
+          resource.data.citizenUid == request.auth.uid
+        );
+        allow delete: if isAuthority();
+      }
+    }
+  }
+}

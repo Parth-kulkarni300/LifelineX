@@ -1,38 +1,36 @@
 'use client'
 
-import { ArrowRight, CheckCircle2, CloudLightning, Flame, HeartHandshake, PhoneCall, ShieldAlert, Waves } from 'lucide-react'
-import { ViewMode } from '@/lib/types'
+import { ArrowRight, CheckCircle2, CloudLightning, Flame, HeartHandshake, PhoneCall, ShieldAlert, ShieldCheck, User, Waves } from 'lucide-react'
+import { UserRole } from '@/lib/types'
 
 export function LandingView({
-  aiProvider,
-  onEnter,
+  onSelectRole,
 }: {
-  aiProvider: string
-  onEnter: (mode: ViewMode) => void
+  onSelectRole: (role: UserRole) => void
 }) {
   const hazards = [
     {
       icon: <Waves className="h-5 w-5 text-sky-400" />,
       title: 'Flash Floods & Surges',
-      desc: 'Open-Meteo river discharge & rain trigger proactive calls before water traps ground-floor residents.',
+      desc: 'Live Open-Meteo river discharge & rain trigger proactive calls before water traps residents.',
       cls: 'border-sky-500/25 bg-sky-500/5',
     },
     {
       icon: <Flame className="h-5 w-5 text-orange-400" />,
       title: 'Extreme Heatwaves',
-      desc: 'Checks AC/cooling, drinking water, and dizziness during dangerous temperature & heat-index spikes.',
+      desc: 'Checks cooling/AC access, hydration, and dizziness during dangerous heat-index spikes.',
       cls: 'border-orange-500/25 bg-orange-500/5',
     },
     {
       icon: <CloudLightning className="h-5 w-5 text-yellow-400" />,
       title: 'Storms & Wildfire Smoke',
-      desc: 'Monitors wind gusts and AQI/PM2.5 to verify indoor safety, oxygen power needs, and breathing issues.',
+      desc: 'Monitors wind gusts and AQI/PM2.5 to verify indoor safety, power loss, and breathing issues.',
       cls: 'border-yellow-500/25 bg-yellow-500/5',
     },
     {
       icon: <HeartHandshake className="h-5 w-5 text-purple-400" />,
       title: 'Elderly Live-Alone Checks',
-      desc: 'Scheduled daily AI voice check-ins for seniors covering medication, falls, hydration, and confusion.',
+      desc: 'Scheduled daily AI voice check-ins covering medication, falls, hydration, and confusion.',
       cls: 'border-purple-500/25 bg-purple-500/5',
     },
   ]
@@ -53,10 +51,10 @@ export function LandingView({
         </div>
         <div className="flex items-center gap-2 text-xs">
           <span className="rounded-full border border-emerald-400/30 bg-emerald-500/10 px-3 py-1 font-semibold text-emerald-300">
-            Open-Meteo Live
+            Firebase Auth + Firestore
           </span>
-          <span className="hidden rounded-full border border-slate-700 bg-slate-900/80 px-3 py-1 font-semibold text-slate-300 sm:inline-flex">
-            AI: {aiProvider === 'fallback' ? 'Local Fallback' : aiProvider.toUpperCase()}
+          <span className="hidden rounded-full border border-sky-400/30 bg-sky-500/10 px-3 py-1 font-semibold text-sky-300 sm:inline-flex">
+            OpenStreetMap + Open-Meteo
           </span>
         </div>
       </header>
@@ -78,34 +76,36 @@ export function LandingView({
 
           <p className="mt-5 max-w-xl text-base leading-relaxed text-slate-300">
             Mass SMS warnings are one-way — authorities never know who is safe, who is trapped, or who missed the alert.
-            <strong className="text-white"> LifelineX</strong> monitors live global hazard data, proactively calls people inside the
-            danger zone in their native language, triages their voice with AI, and auto-escalates unanswered calls after 30 seconds.
+            <strong className="text-white"> LifelineX</strong> connects verified city authorities with citizens in their jurisdiction,
+            proactively calling vulnerable residents in their native language, triaging their voice with AI, and auto-escalating unanswered calls after 30 seconds.
           </p>
 
           <div className="mt-7 flex flex-wrap gap-3">
             <button
               type="button"
-              onClick={() => onEnter('command')}
+              onClick={() => onSelectRole('citizen')}
               className="inline-flex cursor-pointer items-center gap-2 rounded-xl bg-gradient-to-r from-sky-500 to-blue-600 px-6 py-3.5 text-sm font-bold text-white shadow-lg shadow-sky-500/30 transition hover:brightness-110"
             >
-              Open Command Center
+              <User className="h-4 w-4" />
+              Citizen / Senior Sign In
               <ArrowRight className="h-4 w-4" />
             </button>
             <button
               type="button"
-              onClick={() => onEnter('resident')}
-              className="inline-flex cursor-pointer items-center gap-2 rounded-xl border border-slate-700 bg-slate-900/80 px-6 py-3.5 text-sm font-bold text-slate-100 transition hover:border-sky-400/50 hover:bg-slate-800"
+              onClick={() => onSelectRole('authority')}
+              className="inline-flex cursor-pointer items-center gap-2 rounded-xl border border-emerald-400/40 bg-emerald-500/15 px-6 py-3.5 text-sm font-bold text-emerald-200 transition hover:bg-emerald-500/25"
             >
-              Open Resident / Senior Phone
+              <ShieldCheck className="h-4 w-4" />
+              Authority / Govt Sign In
             </button>
           </div>
 
           <div className="mt-6 flex flex-wrap gap-x-5 gap-y-2 text-xs text-slate-400">
             <span className="inline-flex items-center gap-1.5">
-              <CheckCircle2 className="h-3.5 w-3.5 text-emerald-400" /> Only 2 trusted triggers (Open-Meteo + Authorities)
+              <CheckCircle2 className="h-3.5 w-3.5 text-emerald-400" /> City-scoped authority access (1 city per account)
             </span>
             <span className="inline-flex items-center gap-1.5">
-              <CheckCircle2 className="h-3.5 w-3.5 text-emerald-400" /> 6 languages (EN, ES, HI, MR, TA, BN)
+              <CheckCircle2 className="h-3.5 w-3.5 text-emerald-400" /> Live OpenStreetMap geofence pins
             </span>
             <span className="inline-flex items-center gap-1.5">
               <CheckCircle2 className="h-3.5 w-3.5 text-emerald-400" /> Real Butterworth DSP + SNR proof
@@ -125,8 +125,8 @@ export function LandingView({
       </section>
 
       <footer className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-800/80 pt-4 text-xs text-slate-500">
-        <span>Open source (MIT) · Powered by Open-Meteo & Live LLM Voice Triage</span>
-        <span>Tip: Open Command Center & Resident Phone in two tabs side by side for the live demo.</span>
+        <span>Open source (MIT) · Firebase · OpenStreetMap · Open-Meteo · Live LLM Voice Triage</span>
+        <span>Demo Authority Code: <code className="text-slate-300">LIFELINE-AUTH-2026</code></span>
       </footer>
     </main>
   )

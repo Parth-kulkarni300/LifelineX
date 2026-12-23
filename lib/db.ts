@@ -1,0 +1,396 @@
+import {
+  collection,
+  deleteDoc,
+  doc,
+  getDoc,
+  getDocs,
+  onSnapshot,
+  query,
+  setDoc,
+  updateDoc,
+  where,
+  writeBatch,
+} from 'firebase/firestore'
+import { getFirebaseDb } from './firebase'
+import { compassBearing, haversineKm, offsetCoords } from './geo'
+import { CallDoc, CallMessage, CampaignDoc, DspMetrics, HazardMode, SupportedLang, TriageResult, UserProfile } from './types'
+
+export function normalizeCityKey(city: string): string {
+  return (city || '').trim().toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '')
+}
+
+export function computePriorityScore(
+  status: string,
+  triage: TriageResult | null,
+  tags: string[],
+  hazardScore = 50
+): number {
+  if (status === 'safe') return 0
+  let base = 20
+  if (triage?.severity === 'CRITICAL') base = 75
+  else if (status === 'no_answer') base = 65
+  else if (triage?.severity === 'WARNING') base = 50
+  else if (status === 'calling') base = 35
+
+  let vuln = 0
+  if (tags.includes('elderly')) vuln += 8
+  if (tags.includes('wheelchair') || tags.includes('medical_oxygen')) vuln += 10
+  if (tags.includes('living_alone')) vuln += 6
+  if (triage?.mobility_issue) vuln += 6
+
+  const peopleBonus = Math.min(10, Math.max(0, (triage?.people_at_risk || 1) - 1) * 3)
+  const envBonus = Math.floor(hazardScore * 0.08)
+  return Math.min(100, base + vuln + peopleBonus + envBonus)
+}
+
+export async function getUserProfile(uid: string): Promise<UserProfile | null> {
+  const snap = await getDoc(doc(getFirebaseDb(), 'users', uid))
+  return snap.exists() ? (snap.data() as UserProfile) : null
+}
+
+export async function saveUserProfile(profile: UserProfile): Promise<void> {
+  await setDoc(doc(getFirebaseDb(), 'users', profile.uid), profile, { merge: true })
+}
+
+export async function updateUserProfile(uid: string, partial: Partial<UserProfile>): Promise<void> {
+  await updateDoc(doc(getFirebaseDb(), 'users', uid), {
+    ...partial,
+    updatedAt: new Date().toISOString(),
+  })
+}
+
+export function subscribeCityCitizens(cityKey: string, cb: (citizens: UserProfile[]) => void): () => void {
+  const q = query(
+    collection(getFirebaseDb(), 'users'),
+    where('role', '==', 'citizen'),
+    where('city', '==', cityKey)
+  )
+  return onSnapshot(q, (snap) => {
+    const items = snap.docs.map((d) => d.data() as UserProfile)
+    cb(items)
+  })
+}
+
+export function subscribeActiveCampaignForCity(cityKey: string, cb: (campaign: CampaignDoc | null) => void): () => void {
+  const q = query(
+    collection(getFirebaseDb(), 'campaigns'),
+    where('city', '==', cityKey),
+    where('status', '==', 'active')
+  )
+  return onSnapshot(q, (snap) => {
+    if (snap.empty) {
+      cb(null)
+      return
+    }
+    const sorted = snap.docs
+      .map((d) => d.data() as CampaignDoc)
+      .sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''))
+    cb(sorted[0])
+  })
+}
+
+export function subscribeCampaignCalls(campaignId: string, cb: (calls: CallDoc[]) => void): () => void {
+  const q = query(collection(getFirebaseDb(), 'campaigns', campaignId, 'calls'))
+  return onSnapshot(q, (snap) => {
+    const list = snap.docs
+      .map((d) => d.data() as CallDoc)
+      .sort((a, b) => (b.priorityScore || 0) - (a.priorityScore || 0) || (b.updatedAt || '').localeCompare(a.updatedAt || ''))
+    cb(list)
+  })
+}
+
+export function subscribeCitizenCallHistory(citizenUid: string, cityKey: string, cb: (calls: CallDoc[]) => void): () => void {
+  const q = query(
+    collection(getFirebaseDb(), 'campaigns'),
+    where('city', '==', cityKey)
+  )
+  return onSnapshot(q, async (campSnap) => {
+    const results: CallDoc[] = []
+    for (const cDoc of campSnap.docs) {
+      const callSnap = await getDoc(doc(getFirebaseDb(), 'campaigns', cDoc.id, 'calls', citizenUid))
+      if (callSnap.exists()) {
+        results.push(callSnap.data() as CallDoc)
+      }
+    }
+    results.sort((a, b) => (b.updatedAt || '').localeCompare(a.updatedAt || ''))
+    cb(results)
+  })
+}
+
+export async function seedDemoResidentsInCity(authority: UserProfile): Promise<number> {
+  const db = getFirebaseDb()
+  const templates: Array<{
+    suffix: string
+    name: string
+    phone: string
+    language: SupportedLang
+    tags: string[]
+    distKm: number
+    bearing: number
+    note: string
+  }> = [
+    {
+      suffix: 'maya',
+      name: 'Maya Patel (Demo)',
+      phone: '+1-555-0102',
+      language: 'en',
+      tags: ['elderly', 'living_alone'],
+      distKm: 0.55,
+      bearing: 38,
+      note: `Ground-floor apartment, ${authority.cityDisplay}`,
+    },
+    {
+      suffix: 'carlos',
+      name: 'Carlos Mendez (Demo)',
+      phone: '+1-555-0148',
+      language: 'es',
+      tags: ['wheelchair'],
+      distKm: 1.05,
+      bearing: 145,
+      note: `Riverbank duplex, ${authority.cityDisplay}`,
+    },
+    {
+      suffix: 'sunita',
+      name: 'Sunita Deshmukh (Demo)',
+      phone: '+91-98765-00112',
+      language: 'hi',
+      tags: ['elderly', 'medical_oxygen'],
+      distKm: 1.5,
+      bearing: 245,
+      note: `Low-lying block B, ${authority.cityDisplay}`,
+    },
+    {
+      suffix: 'david',
+      name: 'David Chen (Demo)',
+      phone: '+1-555-0194',
+      language: 'en',
+      tags: [],
+      distKm: 2.2,
+      bearing: 312,
+      note: `High-rise 5th floor, ${authority.cityDisplay}`,
+    },
+  ]
+
+  const now = new Date().toISOString()
+  const batch = writeBatch(db)
+  for (const t of templates) {
+    const uid = `demo_${authority.city}_${t.suffix}`
+    const pos = offsetCoords(authority.lat, authority.lon, t.distKm, t.bearing)
+    const profile: UserProfile = {
+      uid,
+      role: 'citizen',
+      name: t.name,
+      email: `${t.suffix}@demo.lifelinex.local`,
+      phone: t.phone,
+      city: authority.city,
+      cityDisplay: authority.cityDisplay,
+      lat: pos.lat,
+      lon: pos.lon,
+      radiusKm: authority.radiusKm || 3,
+      emergencyNumber: authority.emergencyNumber,
+      language: t.language,
+      tags: t.tags,
+      emergencyContact: 'Demo Caregiver (+1-555-0199)',
+      dailyCheckInTime: t.tags.includes('elderly') ? '09:00' : '',
+      isDemo: true,
+      createdAt: now,
+      updatedAt: now,
+    }
+    batch.set(doc(db, 'users', uid), profile, { merge: true })
+  }
+  await batch.commit()
+  return templates.length
+}
+
+export async function clearDemoResidentsInCity(cityKey: string): Promise<number> {
+  const db = getFirebaseDb()
+  const q = query(
+    collection(db, 'users'),
+    where('city', '==', cityKey),
+    where('isDemo', '==', true)
+  )
+  const snap = await getDocs(q)
+  const batch = writeBatch(db)
+  snap.docs.forEach((d) => batch.delete(d.ref))
+  await batch.commit()
+  return snap.size
+}
+
+export async function launchFirestoreCampaign(
+  authority: UserProfile,
+  citizens: UserProfile[],
+  hazard: HazardMode,
+  triggerSource: 'authority' | 'auto_sensor' | 'caregiver_schedule',
+  hazardScore: number
+): Promise<CampaignDoc> {
+  const db = getFirebaseDb()
+  const now = new Date().toISOString()
+
+  // End any previously active campaigns for this city first
+  const prevQ = query(
+    collection(db, 'campaigns'),
+    where('city', '==', authority.city),
+    where('status', '==', 'active')
+  )
+  const prevSnap = await getDocs(prevQ)
+  const endBatch = writeBatch(db)
+  prevSnap.docs.forEach((d) => endBatch.update(d.ref, { status: 'ended' }))
+  await endBatch.commit()
+
+  const campaignId = `camp_${Date.now()}`
+  const campaign: CampaignDoc = {
+    id: campaignId,
+    hazard,
+    triggerSource,
+    triggeredBy:
+      triggerSource === 'auto_sensor'
+        ? 'Open-Meteo Automated Threshold'
+        : triggerSource === 'caregiver_schedule'
+        ? `Scheduled Wellness (${authority.agencyName || authority.name})`
+        : authority.agencyName || authority.name,
+    authorityUid: authority.uid,
+    city: authority.city,
+    cityDisplay: authority.cityDisplay,
+    lat: authority.lat,
+    lon: authority.lon,
+    radiusKm: authority.radiusKm || 3.0,
+    hazardScore,
+    status: 'active',
+    createdAt: now,
+  }
+  await setDoc(doc(db, 'campaigns', campaignId), campaign)
+
+  // Fetch localized opening prompts per distinct language
+  const uniqueLangs = Array.from(new Set(citizens.map((c) => c.language || 'en')))
+  const openings: Record<string, string> = {}
+  await Promise.all(
+    uniqueLangs.map(async (lang) => {
+      try {
+        const res = await fetch(`/api/ai/opening?hazard=${hazard}&language=${lang}`)
+        if (res.ok) {
+          const j = await res.json()
+          openings[lang] = j.opening_prompt
+        }
+      } catch {
+        // fallback below
+      }
+      if (!openings[lang]) {
+        openings[lang] = `This is LifelineX Safety Check-In for ${hazard}. Are you safe right now?`
+      }
+    })
+  )
+
+  const callBatch = writeBatch(db)
+  for (const citizen of citizens) {
+    const distKm = haversineKm(authority.lat, authority.lon, citizen.lat, citizen.lon)
+    const inZone = distKm <= (authority.radiusKm || 3.0) || (hazard === 'elderly' && citizen.tags.includes('elderly'))
+    const bearing = compassBearing(authority.lat, authority.lon, citizen.lat, citizen.lon)
+    const opening = openings[citizen.language || 'en']
+
+    const callDoc: CallDoc = {
+      id: citizen.uid,
+      campaignId,
+      citizenUid: citizen.uid,
+      name: citizen.name,
+      phone: citizen.phone || '',
+      language: citizen.language || 'en',
+      tags: citizen.tags || [],
+      addressNote: citizen.cityDisplay,
+      city: citizen.city,
+      lat: citizen.lat,
+      lon: citizen.lon,
+      distanceKm: Number(distKm.toFixed(2)),
+      bearing,
+      isDemo: Boolean(citizen.isDemo),
+      hazard,
+      status: inZone ? 'calling' : 'skipped_out_of_zone',
+      openingPrompt: opening,
+      history: inZone ? [{ role: 'ai', text: opening, timestamp: now }] : [],
+      englishTranslation: null,
+      triage: null,
+      aiProvider: null,
+      aiModel: null,
+      dspMetrics: null,
+      priorityScore: inZone ? computePriorityScore('calling', null, citizen.tags || [], hazardScore) : 0,
+      updatedAt: now,
+    }
+    callBatch.set(doc(db, 'campaigns', campaignId, 'calls', citizen.uid), callDoc)
+  }
+  await callBatch.commit()
+  return campaign
+}
+
+export async function endCampaign(campaignId: string): Promise<void> {
+  await updateDoc(doc(getFirebaseDb(), 'campaigns', campaignId), { status: 'ended' })
+}
+
+export async function updateCallAfterTurn(
+  campaignId: string,
+  citizenUid: string,
+  payload: {
+    history: CallMessage[]
+    englishTranslation: string
+    triage: TriageResult
+    status: 'safe' | 'help'
+    aiProvider: string
+    aiModel: string
+    dspMetrics?: DspMetrics | null
+    priorityScore: number
+  }
+): Promise<void> {
+  await updateDoc(doc(getFirebaseDb(), 'campaigns', campaignId, 'calls', citizenUid), {
+    history: payload.history,
+    englishTranslation: payload.englishTranslation,
+    triage: payload.triage,
+    status: payload.status,
+    aiProvider: payload.aiProvider,
+    aiModel: payload.aiModel,
+    dspMetrics: payload.dspMetrics || null,
+    priorityScore: payload.priorityScore,
+    updatedAt: new Date().toISOString(),
+  })
+}
+
+export async function markCallOutcome(
+  campaignId: string,
+  call: CallDoc,
+  outcome: 'safe' | 'no_answer',
+  note: string,
+  hazardScore = 50
+): Promise<void> {
+  const triage: TriageResult =
+    outcome === 'no_answer'
+      ? {
+          severity: 'WARNING',
+          people_at_risk: 1,
+          injuries: null,
+          mobility_issue: call.tags.includes('elderly') || call.tags.includes('wheelchair'),
+          location_hint: call.addressNote || null,
+          needs_tags: ['welfare_check', 'no_answer_30s'],
+          recommended_action: 'Auto-escalated after 30s with no answer. Dispatch physical welfare check & notify emergency contact.',
+          confidence: 1.0,
+          reasoning: note,
+        }
+      : {
+          severity: 'SAFE',
+          people_at_risk: 0,
+          injuries: null,
+          mobility_issue: false,
+          location_hint: call.addressNote || null,
+          needs_tags: [],
+          recommended_action: 'Confirmed safe. No dispatch required.',
+          confidence: 0.99,
+          reasoning: note,
+        }
+
+  await updateDoc(doc(getFirebaseDb(), 'campaigns', campaignId, 'calls', call.citizenUid), {
+    status: outcome,
+    triage,
+    priorityScore: computePriorityScore(outcome, triage, call.tags || [], hazardScore),
+    updatedAt: new Date().toISOString(),
+  })
+}
+
+export async function deleteSingleCall(campaignId: string, citizenUid: string): Promise<void> {
+  await deleteDoc(doc(getFirebaseDb(), 'campaigns', campaignId, 'calls', citizenUid))
+}

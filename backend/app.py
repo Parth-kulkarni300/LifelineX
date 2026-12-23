@@ -456,6 +456,43 @@ async def denoise_audio(audio: UploadFile = File(...)):
     }
 
 
+class StatelessTurnReq(BaseModel):
+    hazard: str = "flood"
+    language: str = "en"
+    history: List[Dict[str, str]] = []
+    transcript: str
+    resident_name: str = "Resident"
+    tags: List[str] = []
+    address_note: Optional[str] = None
+    hazard_score: int = 50
+
+
+@app.get("/api/ai/opening")
+async def ai_opening(hazard: str = "flood", language: str = "en"):
+    """Stateless opening voice prompt for Firestore-backed campaigns."""
+    return {"hazard": hazard, "language": language, "opening_prompt": get_opening_prompt(hazard, language)}
+
+
+@app.post("/api/ai/turn")
+async def ai_turn(req: StatelessTurnReq):
+    """Stateless multi-turn AI voice triage endpoint for Firestore-backed calls."""
+    profile = {"name": req.resident_name, "tags": req.tags, "address_note": req.address_note}
+    ai_out = await process_call_turn(
+        hazard=req.hazard,
+        language=req.language,
+        history=req.history,
+        user_transcript=req.transcript,
+        resident_profile=profile,
+    )
+    sev = ai_out["triage"]["severity"]
+    status = "help" if sev in ("CRITICAL", "WARNING") else "safe"
+    priority = compute_priority_score(
+        {"status": status, "triage": ai_out["triage"], "tags": req.tags},
+        hazard_score=req.hazard_score,
+    )
+    return {"ok": True, "ai": ai_out, "status": status, "priority_score": priority}
+
+
 @app.websocket("/ws")
 async def websocket_endpoint(ws: WebSocket):
     await ws_manager.connect(ws)

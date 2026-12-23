@@ -1,72 +1,101 @@
 'use client'
 
-import { useCallback, useEffect, useState } from 'react'
-import { AppStateSnapshot, ViewMode } from '@/lib/types'
-import { connectLifelineWs } from '@/lib/ws'
+import { useEffect, useState } from 'react'
+import { onAuthStateChanged, User as FirebaseUser } from 'firebase/auth'
+import { Loader2 } from 'lucide-react'
+import { getFirebaseAuth, isFirebaseConfigured } from '@/lib/firebase'
+import { getUserProfile } from '@/lib/db'
+import { UserProfile, UserRole } from '@/lib/types'
 import { LandingView } from '@/components/LandingView'
+import { AuthView } from '@/components/AuthView'
+import { CitizenDashboard } from '@/components/CitizenDashboard'
 import { CommandCenter } from '@/components/CommandCenter'
-import { ResidentPhone } from '@/components/ResidentPhone'
 
 export default function HomePage() {
-  const [view, setView] = useState<ViewMode>('landing')
-  const [state, setState] = useState<AppStateSnapshot | null>(null)
-  const [error, setError] = useState<string | null>(null)
-
-  const fetchState = useCallback(async () => {
-    try {
-      const res = await fetch('/api/state')
-      if (!res.ok) throw new Error(`HTTP ${res.status}`)
-      const data = (await res.json()) as AppStateSnapshot
-      setState(data)
-      setError(null)
-    } catch {
-      setError('Connecting to LifelineX backend on port 8000…')
-    }
-  }, [])
+  const [authReady, setAuthReady] = useState(false)
+  const [profile, setProfile] = useState<UserProfile | null>(null)
+  const [pendingGoogleUser, setPendingGoogleUser] = useState<FirebaseUser | null>(null)
+  const [authRole, setAuthRole] = useState<UserRole | null>(null)
 
   useEffect(() => {
-    fetchState()
-    const stopWs = connectLifelineWs((msg) => {
-      if (msg && msg.data && (msg.type === 'state_update' || msg.type === 'campaign_launched' || msg.type === 'call_updated')) {
-        setState(msg.data as AppStateSnapshot)
-        setError(null)
+    if (!isFirebaseConfigured) {
+      setAuthReady(true)
+      return
+    }
+    const auth = getFirebaseAuth()
+    const unsub = onAuthStateChanged(auth, async (fbUser) => {
+      if (!fbUser) {
+        setProfile(null)
+        setPendingGoogleUser(null)
+        setAuthReady(true)
+        return
+      }
+      try {
+        const existing = await getUserProfile(fbUser.uid)
+        if (existing) {
+          setProfile(existing)
+          setPendingGoogleUser(null)
+          setAuthRole(null)
+        } else {
+          setPendingGoogleUser(fbUser)
+          setAuthRole('citizen')
+        }
+      } catch {
+        setProfile(null)
+      } finally {
+        setAuthReady(true)
       }
     })
-    return () => stopWs()
-  }, [fetchState])
+    return () => unsub()
+  }, [])
 
-  if (view === 'landing') {
-    return <LandingView aiProvider={state?.ai_provider || 'fallback'} onEnter={setView} />
-  }
-
-  if (!state) {
+  if (!isFirebaseConfigured) {
     return (
       <div className="grid min-h-screen place-items-center p-6 text-center">
-        <div className="glass-card max-w-sm rounded-2xl p-6">
-          <p className="text-sm font-bold text-white">Starting LifelineX…</p>
-          <p className="mt-2 text-xs text-slate-400">{error || 'Loading live hazard telemetry and zone state.'}</p>
+        <div className="glass-card max-w-md rounded-2xl p-6">
+          <h1 className="text-lg font-black text-white">Firebase Not Configured</h1>
+          <p className="mt-2 text-xs text-slate-400">
+            Add your <code className="text-sky-300">NEXT_PUBLIC_FIREBASE_*</code> keys to <code>.env.local</code> and restart the server.
+          </p>
         </div>
       </div>
     )
   }
 
-  if (view === 'command') {
+  if (!authReady) {
     return (
-      <CommandCenter
-        state={state}
-        onBack={() => setView('landing')}
-        onSwitchToResident={() => setView('resident')}
-        onRefresh={fetchState}
+      <div className="grid min-h-screen place-items-center text-slate-300">
+        <div className="flex items-center gap-2 text-sm font-semibold">
+          <Loader2 className="h-4 w-4 animate-spin text-sky-400" /> Loading LifelineX…
+        </div>
+      </div>
+    )
+  }
+
+  if (profile) {
+    if (profile.role === 'authority') {
+      return <CommandCenter profile={profile} />
+    }
+    return <CitizenDashboard profile={profile} onProfileUpdated={setProfile} />
+  }
+
+  if (authRole || pendingGoogleUser) {
+    return (
+      <AuthView
+        initialRole={authRole || 'citizen'}
+        pendingGoogleUser={pendingGoogleUser}
+        onBack={() => {
+          setAuthRole(null)
+          setPendingGoogleUser(null)
+        }}
+        onAuthenticated={(p) => {
+          setProfile(p)
+          setPendingGoogleUser(null)
+          setAuthRole(null)
+        }}
       />
     )
   }
 
-  return (
-    <ResidentPhone
-      state={state}
-      onBack={() => setView('landing')}
-      onSwitchToCommand={() => setView('command')}
-      onRefresh={fetchState}
-    />
-  )
+  return <LandingView onSelectRole={(role) => setAuthRole(role)} />
 }

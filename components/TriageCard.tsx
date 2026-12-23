@@ -1,15 +1,15 @@
 'use client'
 
 import { Activity, AlertTriangle, Languages, MapPin, ShieldCheck, Users } from 'lucide-react'
-import { CallRecord } from '@/lib/types'
+import { CallDoc } from '@/lib/types'
 import { StatusPill } from './HazardBadge'
 
 export function TriageCard({
   call,
   onSimulate,
 }: {
-  call: CallRecord
-  onSimulate?: (residentId: string, scenario: 'trapped' | 'dizzy_heat' | 'safe' | 'no_answer') => void
+  call: CallDoc
+  onSimulate?: (call: CallDoc, scenario: 'trapped' | 'dizzy_heat' | 'safe' | 'no_answer') => void
 }) {
   const triage = call.triage
   const borderClass =
@@ -27,9 +27,9 @@ export function TriageCard({
         <div>
           <div className="flex flex-wrap items-center gap-2">
             <h4 className="text-sm font-bold text-slate-100">{call.name}</h4>
-            {!call.is_simulated && (
+            {!call.isDemo && (
               <span className="rounded-full border border-sky-400/40 bg-sky-500/15 px-2 py-0.5 text-[10px] font-bold uppercase text-sky-300">
-                Live Device
+                Real User
               </span>
             )}
             <StatusPill status={call.status} />
@@ -37,14 +37,14 @@ export function TriageCard({
           <div className="mt-1 flex flex-wrap items-center gap-3 text-[11px] text-slate-400">
             <span className="inline-flex items-center gap-1">
               <MapPin className="h-3 w-3" />
-              {call.distance_km} km {call.bearing}
+              {call.distanceKm} km {call.bearing}
             </span>
             <span className="inline-flex items-center gap-1 uppercase">
               <Languages className="h-3 w-3" />
               {call.language}
             </span>
             {call.tags.length > 0 && (
-              <span className="text-slate-400">Tags: {call.tags.join(', ').replace(/_/g, ' ')}</span>
+              <span>Tags: {call.tags.join(', ').replace(/_/g, ' ')}</span>
             )}
           </div>
         </div>
@@ -53,26 +53,26 @@ export function TriageCard({
           <div className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">Priority</div>
           <div
             className={`text-xl font-black tabular-nums ${
-              call.priority_score >= 75
+              call.priorityScore >= 75
                 ? 'text-red-400'
-                : call.priority_score >= 55
+                : call.priorityScore >= 55
                 ? 'text-amber-300'
-                : call.priority_score === 0
+                : call.priorityScore === 0
                 ? 'text-emerald-400'
                 : 'text-sky-300'
             }`}
           >
-            {call.priority_score}
+            {call.priorityScore}
           </div>
         </div>
       </div>
 
-      {call.english_translation && (
+      {call.englishTranslation && (
         <div className="mt-3 rounded-xl border border-slate-700/60 bg-slate-950/50 px-3 py-2">
           <div className="text-[10px] font-semibold uppercase tracking-wider text-sky-400">
             Caller Transcript (English Translation)
           </div>
-          <p className="mt-0.5 text-xs text-slate-200">&ldquo;{call.english_translation}&rdquo;</p>
+          <p className="mt-0.5 text-xs text-slate-200">&ldquo;{call.englishTranslation}&rdquo;</p>
         </div>
       )}
 
@@ -119,48 +119,48 @@ export function TriageCard({
           </p>
 
           <div className="flex flex-wrap items-center gap-2 pt-1 text-[10px] text-slate-400">
-            {call.ai_provider && (
+            {call.aiProvider && (
               <span className="inline-flex items-center gap-1 rounded border border-slate-700 px-1.5 py-0.5">
                 <Activity className="h-2.5 w-2.5 text-sky-400" />
-                AI: {call.ai_provider} ({call.ai_model})
+                AI: {call.aiProvider} ({call.aiModel})
               </span>
             )}
-            {call.dsp_metrics?.processed && (
+            {call.dspMetrics?.processed && (
               <span className="rounded border border-emerald-500/30 bg-emerald-500/10 px-1.5 py-0.5 text-emerald-300">
-                DSP SNR: {call.dsp_metrics.snr_before_db}→{call.dsp_metrics.snr_after_db} dB (+{call.dsp_metrics.snr_gain_db} dB)
+                DSP SNR: {call.dspMetrics.snr_before_db}→{call.dspMetrics.snr_after_db} dB (+{call.dspMetrics.snr_gain_db} dB)
               </span>
             )}
           </div>
         </div>
       )}
 
-      {onSimulate && call.is_simulated && call.status === 'calling' && (
+      {onSimulate && call.isDemo && call.status === 'calling' && (
         <div className="mt-3 flex flex-wrap gap-1.5 border-t border-slate-800 pt-2.5">
-          <span className="mr-1 self-center text-[10px] font-semibold uppercase text-slate-500">Demo Reply:</span>
+          <span className="mr-1 self-center text-[10px] font-semibold uppercase text-slate-500">Simulate Reply:</span>
           <button
             type="button"
-            onClick={() => onSimulate(call.resident_id, 'trapped')}
+            onClick={() => onSimulate(call, 'trapped')}
             className="cursor-pointer rounded-md border border-red-500/40 bg-red-500/15 px-2 py-1 text-[11px] font-semibold text-red-200 hover:bg-red-500/25"
           >
             Trapped
           </button>
           <button
             type="button"
-            onClick={() => onSimulate(call.resident_id, 'dizzy_heat')}
+            onClick={() => onSimulate(call, 'dizzy_heat')}
             className="cursor-pointer rounded-md border border-amber-500/40 bg-amber-500/15 px-2 py-1 text-[11px] font-semibold text-amber-200 hover:bg-amber-500/25"
           >
             Dizzy / No AC
           </button>
           <button
             type="button"
-            onClick={() => onSimulate(call.resident_id, 'safe')}
+            onClick={() => onSimulate(call, 'safe')}
             className="cursor-pointer rounded-md border border-emerald-500/40 bg-emerald-500/15 px-2 py-1 text-[11px] font-semibold text-emerald-200 hover:bg-emerald-500/25"
           >
             Safe
           </button>
           <button
             type="button"
-            onClick={() => onSimulate(call.resident_id, 'no_answer')}
+            onClick={() => onSimulate(call, 'no_answer')}
             className="cursor-pointer rounded-md border border-slate-600 bg-slate-800 px-2 py-1 text-[11px] font-semibold text-slate-200 hover:bg-slate-700"
           >
             30s No Answer

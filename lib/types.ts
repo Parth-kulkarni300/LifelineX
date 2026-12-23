@@ -1,16 +1,28 @@
 export type HazardMode = 'flood' | 'heatwave' | 'storm' | 'elderly'
 export type SupportedLang = 'en' | 'es' | 'hi' | 'mr' | 'ta' | 'bn'
 export type CallStatus = 'calling' | 'safe' | 'help' | 'no_answer' | 'skipped_out_of_zone'
-export type ViewMode = 'landing' | 'command' | 'resident'
+export type UserRole = 'citizen' | 'authority'
 
-export interface CityPreset {
-  id: string
+export interface UserProfile {
+  uid: string
+  role: UserRole
   name: string
-  short_name: string
+  email: string
+  phone?: string
+  city: string
+  cityDisplay: string
   lat: number
   lon: number
-  emergency_number: string
-  default_lang: SupportedLang
+  radiusKm: number
+  emergencyNumber: string
+  language: SupportedLang
+  tags: string[]
+  emergencyContact?: string
+  dailyCheckInTime?: string
+  agencyName?: string
+  isDemo?: boolean
+  createdAt: string
+  updatedAt: string
 }
 
 export interface HazardScore {
@@ -81,75 +93,46 @@ export interface DspMetrics {
   filter: string
 }
 
-export interface CallRecord {
-  resident_id: string
+export interface CampaignDoc {
+  id: string
+  hazard: HazardMode
+  triggerSource: 'authority' | 'auto_sensor' | 'caregiver_schedule'
+  triggeredBy: string
+  authorityUid: string
+  city: string
+  cityDisplay: string
+  lat: number
+  lon: number
+  radiusKm: number
+  hazardScore: number
+  status: 'active' | 'ended'
+  createdAt: string
+}
+
+export interface CallDoc {
+  id: string
+  campaignId: string
+  citizenUid: string
   name: string
   phone?: string
   language: SupportedLang
   tags: string[]
-  address_note?: string
-  is_simulated: boolean
+  addressNote?: string
+  city: string
   lat: number
   lon: number
-  distance_km: number
+  distanceKm: number
   bearing: string
+  isDemo: boolean
+  hazard: HazardMode
   status: CallStatus
-  hazard: HazardMode
-  opening_prompt: string
+  openingPrompt: string
   history: CallMessage[]
-  english_translation: string | null
+  englishTranslation: string | null
   triage: TriageResult | null
-  ai_provider: string | null
-  ai_model: string | null
-  dsp_metrics: DspMetrics | null
-  priority_score: number
-  updated_at: string
-}
-
-export interface ResidentRecord {
-  id: string
-  name: string
-  phone?: string
-  language: SupportedLang
-  tags: string[]
-  address_note?: string
-  lat: number
-  lon: number
-  is_simulated?: boolean
-}
-
-export interface CampaignState {
-  id: string
-  hazard: HazardMode
-  trigger_source: 'authority' | 'auto_sensor' | 'caregiver_schedule'
-  triggered_by: string
-  zone_name: string
-  radius_km: number
-  hazard_score: number
-  started_at: string
-}
-
-export interface AppStateSnapshot {
-  zone: {
-    name: string
-    lat: number
-    lon: number
-    radius_km: number
-    emergency_number: string
-  }
-  presets: CityPreset[]
-  ai_provider: string
-  ai_model: string
-  last_hazards: LiveHazards | null
-  campaign: CampaignState | null
-  counts: {
-    total: number
-    calling: number
-    safe: number
-    help: number
-    no_answer: number
-    skipped_out_of_zone: number
-  }
-  residents: ResidentRecord[]
-  calls: CallRecord[]
+  aiProvider: string | null
+  aiModel: string | null
+  dspMetrics: DspMetrics | null
+  priorityScore: number
+  updatedAt: string
 }
