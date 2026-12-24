@@ -1,5 +1,12 @@
 import { initializeApp, getApps, getApp, FirebaseApp } from 'firebase/app'
-import { getAuth, Auth, GoogleAuthProvider } from 'firebase/auth'
+import {
+  getAuth,
+  initializeAuth,
+  browserSessionPersistence,
+  browserPopupRedirectResolver,
+  Auth,
+  GoogleAuthProvider,
+} from 'firebase/auth'
 import { getFirestore, Firestore } from 'firebase/firestore'
 
 const firebaseConfig = {
@@ -27,7 +34,19 @@ export function getFirebaseApp(): FirebaseApp {
 
 export function getFirebaseAuth(): Auth {
   if (!authInstance) {
-    authInstance = getAuth(getFirebaseApp())
+    const app = getFirebaseApp()
+    if (typeof window !== 'undefined') {
+      try {
+        authInstance = initializeAuth(app, {
+          persistence: browserSessionPersistence,
+          popupRedirectResolver: browserPopupRedirectResolver,
+        })
+      } catch {
+        authInstance = getAuth(app)
+      }
+    } else {
+      authInstance = getAuth(app)
+    }
   }
   return authInstance
 }

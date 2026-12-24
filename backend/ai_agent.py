@@ -45,6 +45,14 @@ OPENING_PROMPTS: Dict[str, Dict[str, str]] = {
         "ta": "இது LifelineX பாதுகாப்பு அழைப்பு. கடுமையான புயல் அல்லது ஆபத்தான புகை அருகில் உள்ளது. நீங்கள் பாதுகாப்பாக உள்ளே இருக்கிறீர்களா? யாருக்காவது மூச்சுத் திணறல் உள்ளதா?",
         "bn": "এটি LifelineX নিরাপত্তা কল। কাছাকাছি তীব্র ঝড় বা বিপজ্জনক ধোঁয়া রয়েছে। আপনি কি নিরাপদে ঘরের ভেতরে আছেন? কারও শ্বাসকষ্ট বা বিদ্যুৎ বিভ্রাট আছে কি?",
     },
+    "custom": {
+        "en": "This is LifelineX Emergency Check-In. Local authorities have issued an urgent safety alert in your area. Are you safe right now, and do you need immediate assistance?",
+        "es": "Esta es una llamada de emergencia de LifelineX. Las autoridades locales emitieron una alerta urgente en su zona. ¿Está a salvo ahora mismo y necesita ayuda?",
+        "hi": "यह LifelineX आपातकालीन सुरक्षा कॉल है। स्थानीय प्रशासन ने आपके क्षेत्र में एक ज़रूरी सुरक्षा चेतावनी जारी की है। क्या आप अभी सुरक्षित हैं और क्या आपको तुरंत मदद चाहिए?",
+        "mr": "हा LifelineX आणीबाणी सुरक्षा कॉल आहे. स्थानिक प्रशासनाने तुमच्या भागात तातडीचा सुरक्षा इशारा जारी केला आहे. तुम्ही सुरक्षित आहात का आणि तुम्हाला मदतीची गरज आहे का?",
+        "ta": "இது LifelineX அவசர பாதுகாப்பு அழைப்பு. உங்கள் பகுதியில் அவசர பாதுகாப்பு எச்சரிக்கை விடுக்கப்பட்டுள்ளது. நீங்கள் பாதுகாப்பாக உள்ளீர்களா? உதவி தேவையா?",
+        "bn": "এটি LifelineX জরুরি নিরাপত্তা কল। স্থানীয় প্রশাসন আপনার এলাকায় জরুরি সতর্কতা জারি করেছে। আপনি কি এখন নিরাপদে আছেন এবং সাহায্যের প্রয়োজন আছে?",
+    },
     "elderly": {
         "en": "Good day, this is your scheduled LifelineX wellness check-in. How are you feeling today? Have you had water and taken your regular medication?",
         "es": "Buenos días, esta es su llamada programada de bienestar de LifelineX. ¿Cómo se siente hoy? ¿Ha tomado agua y sus medicamentos?",
@@ -92,9 +100,22 @@ def get_active_provider() -> Tuple[str, str]:
     return "fallback", "deterministic-local-rules"
 
 
-def get_opening_prompt(hazard: str, language: str = "en") -> str:
+def get_opening_prompt(hazard: str, language: str = "en", custom_reason: str = "") -> str:
     h = hazard if hazard in OPENING_PROMPTS else "flood"
     lang = language if language in SUPPORTED_LANGS else "en"
+    reason = (custom_reason or "").strip()
+    if reason:
+        if lang == "hi":
+            return f"यह LifelineX आपातकालीन सुरक्षा कॉल है। स्थानीय प्रशासन ने '{reason}' के लिए चेतावनी जारी की है। क्या आप अभी सुरक्षित हैं और क्या आपको किसी मदद की जरूरत है?"
+        if lang == "mr":
+            return f"हा LifelineX आणीबाणी सुरक्षा कॉल आहे. प्रशासनाने '{reason}' साठी इशारा दिला आहे. तुम्ही सुरक्षित आहात का आणि तुम्हाला मदत हवी आहे का?"
+        if lang == "es":
+            return f"Esta es una llamada de emergencia de LifelineX. Las autoridades locales emitieron una alerta por: {reason}. ¿Está a salvo ahora mismo y necesita ayuda?"
+        if lang == "ta":
+            return f"இது LifelineX அவசர பாதுகாப்பு அழைப்பு. '{reason}' தொடர்பாக எச்சரிக்கை விடுக்கப்பட்டுள்ளது. நீங்கள் பாதுகாப்பாக உள்ளீர்களா?"
+        if lang == "bn":
+            return f"এটি LifelineX জরুরি নিরাপত্তা কল। '{reason}' সম্পর্কে সতর্কতা জারি হয়েছে। আপনি কি এখন নিরাপদে আছেন?"
+        return f"This is LifelineX Emergency Check-In. Local authorities issued an alert regarding: {reason}. Are you safe right now, and do you need any help?"
     return OPENING_PROMPTS[h].get(lang, OPENING_PROMPTS[h]["en"])
 
 
@@ -282,6 +303,7 @@ async def process_call_turn(
     history: List[Dict[str, str]],
     user_transcript: str,
     resident_profile: Dict[str, Any],
+    custom_reason: str = "",
 ) -> Dict[str, Any]:
     """Process one conversational turn using Gemini/Groq/OpenAI, or honest local fallback."""
     lang_code = language if language in SUPPORTED_LANGS else "en"
@@ -291,8 +313,10 @@ async def process_call_turn(
 
     if provider != "fallback":
         transcript_log = "\n".join(f"{m['role'].upper()}: {m['text']}" for m in history[-6:])
+        reason_line = f"Authority Alert Reason: {custom_reason.strip()}\n" if (custom_reason or "").strip() else ""
         prompt_text = (
             f"Active Hazard Mode: {hazard}\n"
+            f"{reason_line}"
             f"User Preferred Language: {lang_name} ({lang_code})\n"
             f"Current User Turn Number: {turn_num}\n"
             f"Resident Profile: name={resident_profile.get('name')}, "

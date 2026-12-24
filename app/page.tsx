@@ -51,11 +51,11 @@ export default function HomePage() {
 
   if (!isFirebaseConfigured) {
     return (
-      <div className="grid min-h-screen place-items-center p-6 text-center">
-        <div className="glass-card max-w-md rounded-2xl p-6">
-          <h1 className="text-lg font-black text-white">Firebase Not Configured</h1>
-          <p className="mt-2 text-xs text-slate-400">
-            Add your <code className="text-sky-300">NEXT_PUBLIC_FIREBASE_*</code> keys to <code>.env.local</code> and restart the server.
+      <div className="grid min-h-screen place-items-center bg-[#f6f8fb] p-6 text-center">
+        <div className="soft-card max-w-md rounded-3xl p-8">
+          <h1 className="text-xl font-bold text-slate-900">Firebase Not Configured</h1>
+          <p className="mt-2 text-sm text-slate-600">
+            Add your <code className="rounded bg-slate-100 px-1.5 py-0.5 text-slate-800">NEXT_PUBLIC_FIREBASE_*</code> keys to <code>.env.local</code> and restart the server.
           </p>
         </div>
       </div>
@@ -64,9 +64,9 @@ export default function HomePage() {
 
   if (!authReady) {
     return (
-      <div className="grid min-h-screen place-items-center text-slate-300">
-        <div className="flex items-center gap-2 text-sm font-semibold">
-          <Loader2 className="h-4 w-4 animate-spin text-sky-400" /> Loading LifelineX…
+      <div className="grid min-h-screen place-items-center bg-[#f6f8fb] text-slate-600">
+        <div className="flex items-center gap-2.5 text-sm font-medium">
+          <Loader2 className="h-4 w-4 animate-spin text-blue-600" /> Loading LifelineX…
         </div>
       </div>
     )

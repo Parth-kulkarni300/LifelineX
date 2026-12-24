@@ -1,4 +1,4 @@
-export type HazardMode = 'flood' | 'heatwave' | 'storm' | 'elderly'
+export type HazardMode = 'flood' | 'heatwave' | 'storm' | 'custom' | 'elderly'
 export type SupportedLang = 'en' | 'es' | 'hi' | 'mr' | 'ta' | 'bn'
 export type CallStatus = 'calling' | 'safe' | 'help' | 'no_answer' | 'skipped_out_of_zone'
 export type UserRole = 'citizen' | 'authority'
@@ -96,6 +96,7 @@ export interface DspMetrics {
 export interface CampaignDoc {
   id: string
   hazard: HazardMode
+  customReason?: string
   triggerSource: 'authority' | 'auto_sensor' | 'caregiver_schedule'
   triggeredBy: string
   authorityUid: string
@@ -125,6 +126,7 @@ export interface CallDoc {
   bearing: string
   isDemo: boolean
   hazard: HazardMode
+  customReason?: string
   status: CallStatus
   openingPrompt: string
   history: CallMessage[]

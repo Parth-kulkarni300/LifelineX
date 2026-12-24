@@ -18,22 +18,23 @@ During flash floods, heatwaves, severe storms, and wildfire smoke events, emerge
 
 Instead of waiting for victims to dial emergency services, **LifelineX calls every registered resident or vulnerable person inside a danger zone in their own language**, holds a natural two-way voice conversation, extracts structured triage intelligence with a live LLM, and ranks urgent or unanswered cases at the top of the responder queue.
 
-### Only Two Trusted Triggers (Zero Prank / Spam Risk)
+### Authority-Only Call Trigger + Advisory Open-Meteo Intelligence
 
-Zone-wide emergency check-in calls can **only** be initiated by:
-1. **Live Environmental Intelligence (Open-Meteo APIs)** — real-time rainfall, river discharge, temperature/heat index, wind gusts, and air quality (PM2.5/CO) crossing a danger threshold anywhere on Earth (no API key required).
-2. **Verified Authorities & Registered Caregivers** — city emergency desks, disaster agencies (NDRF / FEMA / 911 / 112), rangers, lifeguards, or family caregivers scheduling daily elderly wellness checks.
+To prevent false alarms, prank calls, or unintended mass outreach:
+1. **Open-Meteo Is Advisory-Only** — real-time rainfall, river discharge, temperature/heat index, wind gusts, and air quality (PM2.5/CO) display an **advisory alert banner** on the Authority Dashboard when risk crosses threshold (`>= 70`). **Open-Meteo never places calls on its own.**
+2. **Verified Authorities Launch Calls** — only an authenticated Authority (verified with an agency access code) can pick the exact hazard center on **OpenStreetMap**, choose the target radius (`1 km / 3 km / 5 km / City`), and click **Call citizens in zone**.
+3. **Optional Priority Assistance** — everyone inside the target circle is called equally. Optional tags (`Older adult (65+)`, `Living alone`, `Wheelchair / mobility help`) can be added during sign-up or in Settings to help responders prioritize rescue.
 
 ---
 
-## Four Unified Emergency Modes
+## Four Check-In Modes
 
-| Mode | Live Trigger | What LifelineX Asks | Escalates To |
+| Mode | Advisory Signal | What LifelineX Asks | Escalates To |
 | :--- | :--- | :--- | :--- |
 | **Flood & Water Surge** | Open-Meteo Flood + Rain API (river discharge m³/s, precipitation) | Rising water, people trapped, upper-floor access, landmarks | Swift-water rescue / 911 / 112 |
 | **Extreme Heatwave** | Open-Meteo Weather API (temperature & heat index) | Cooling/AC status, drinking water, dizziness/heatstroke symptoms | Cooling center / EMS / Family |
-| **Storm & Wildfire Smoke** | Open-Meteo Wind, Storm & Air Quality API (gusts, PM2.5, CO) | Indoor safety, power loss (oxygen/medical devices), breathing issues | Shelter / Fire & Rescue |
-| **Elderly Wellness Check** | Scheduled check-in (or triggered during any hazard) | Mood/confusion, morning medication, falls, hydration | Family Caregiver / EMS |
+| **Storm & Wildfire Smoke** | Open-Meteo Wind, Storm & Air Quality API (gusts, PM2.5, CO) | Indoor safety, power loss (medical devices), breathing issues | Shelter / Fire & Rescue |
+| **Priority Wellness Check** | Authority-initiated or follow-up check | Well-being, injuries, medication, falls, hydration | Family Contact / EMS |
 
 ---
 
@@ -41,34 +42,37 @@ Zone-wide emergency check-in calls can **only** be initiated by:
 
 * **Interactive Multi-Turn AI Voice Calls:** Real browser microphone capture + Speech-to-Text + live LLM reasoning + spoken Text-to-Speech reply in **English, Spanish, Hindi, Marathi, Tamil, and Bengali**.
 * **Explainable AI Triage Card:** Every call returns structured JSON (`CRITICAL` / `WARNING` / `SAFE`, people at risk, injuries/medical needs, mobility constraints, location hint, English translation, recommended responder, and a **1-line explanation of why it was flagged**).
-* **30-Second No-Answer Auto-Escalation:** Unanswered or declined calls automatically escalate to **`NO ANSWER — WELFARE CHECK NEEDED`** and jump into the responder queue weighted by vulnerability tags.
-* **AI-Prioritized Command Center:** Live counters (`Called`, `Confirmed Safe`, `Needs Rescue`, `No Answer`), interactive **3 km geofence radar map**, and dynamic priority ranking.
+* **30-Second No-Answer Auto-Escalation:** Unanswered or declined calls automatically escalate to **`NO ANSWER — WELFARE CHECK NEEDED`** and jump into the responder queue.
+* **Exception-Only Command Center:** Filter tabs (`Needs Action` | `Calling` | `Safe` | `All`), live counters, and an interactive **OpenStreetMap geofence** (click anywhere to move the center, toggle `1 / 3 / 5 km / City`) with **zero API key required**.
+* **Clean Citizen Dashboard:** Calm Light-Mode status screen with live Open-Meteo conditions, check-in history timeline, direct **`Call 911 / 112`** action, and a **Settings modal** for location, language, and optional priority tags.
 * **Real DSP Noise Filtering + SNR Proof:** `scipy` 4th-order Butterworth bandpass filter (`220–3400 Hz`) + dynamic noise gate with real **before/after SNR (dB)** reporting.
-* **Global Live Data + Demo Mode:** Works for **any GPS location on Earth** via Open-Meteo (default English-first presets for Austin, Miami, London, Mumbai, and Varanasi — plus live city search and GPS).
-* **Honest Safety Design:** Does not claim to replace 911/112 — includes a direct **`Call 911 / 112`** action alongside an in-alert voice status option for jammed hotlines or language barriers.
+* **City-Scoped Firebase Auth & Firestore:** Separate authenticated **Citizen** and **Authority** accounts with real-time Firestore sync scoped strictly to each city.
 
 ---
 
 ## Architecture
 
 ```
-[Open-Meteo Weather / Flood / Air Quality APIs]   [Verified Authority / Caregiver]
-                       │                                        │
-                       └──────────────────┬─────────────────────┘
-                                          ▼
-                   [FastAPI Backend — LifelineX Engine]
-                   • hazards.py   : 0–100 live multi-hazard risk scoring
-                   • geo.py       : 3.0 km Haversine geofence & bearings
-                   • audio_dsp.py : Butterworth bandpass + noise gate + SNR (dB)
-                   • ai_agent.py  : Live LLM multi-turn voice triage (Gemini / Groq / OpenAI)
-                   • WebSocket    : Real-time call dispatch & triage broadcast
-                                          │
-                 ┌────────────────────────┴────────────────────────┐
-                 ▼                                                 ▼
-    [Command & Care Center]                           [Resident / Senior Phone]
-    • Live hazard risk & map                          • 30s incoming AI check-in call
-    • Launch zone / elderly check-in                  • Speaks back in native language
-    • AI-ranked rescue & welfare queue                • Auto-escalates if unanswered
+[Open-Meteo Weather / Flood / Air Quality APIs]        [Verified Authority]
+               │ (advisory only)                                │
+               └──────────────────────┬─────────────────────────┘
+                                      ▼
+               [Firebase Auth + Firestore (City-Scoped Real-Time Sync)]
+               • Citizen & Authority accounts (separate auth flows)
+               • Active campaign & call records inside chosen map radius
+
+               [FastAPI Backend — LifelineX AI & DSP Engine]
+               • hazards.py   : 0–100 live multi-hazard risk scoring
+               • geo.py       : Haversine geofence & compass bearings
+               • audio_dsp.py : Butterworth bandpass + noise gate + SNR (dB)
+               • ai_agent.py  : Live LLM multi-turn voice triage (Groq / Gemini / OpenAI)
+                                      │
+             ┌────────────────────────┴────────────────────────┐
+             ▼                                                 ▼
+[Authority Command Center]                          [Citizen Dashboard]
+• Open-Meteo advisory banner (>=70)                 • Calm All Clear / active alert hero
+• Clickable OpenStreetMap zone + radius             • 30s incoming AI check-in call
+• Exception-only triage queue                       • Settings modal & optional tags
 ```
 
 ---
@@ -107,11 +111,11 @@ Open [http://localhost:3000](http://localhost:3000) in your browser.
 
 ## How to Demo in 90 Seconds
 
-1. Open **Command Center** (tab 1) and pick any global city preset (e.g., *Austin Flash Flood Zone*, *Miami Coastal*, *Mumbai*) to fetch **live Open-Meteo weather, flood, and air-quality data**.
-2. Open **Resident / Senior Phone** (tab 2) — it automatically connects via WebSocket to the same 3 km geofence.
-3. Choose a scenario (**Flood**, **Heatwave**, **Storm / Smoke**, or **Elderly Wellness Check**) in the Command Center and click **Launch AI Check-In Calls**.
-4. In the Resident tab, **answer the ringing AI call** and speak (or type) a distress reply — watch the live AI ask a contextual follow-up, then inspect the **AI Triage Card** with English translation, extracted facts, priority score, and reasoning on the Command Center!
-5. Trigger a second call and **let the 30s timer expire** (or click Decline) to watch **No-Answer Auto-Escalation** promote it for a physical welfare check.
+1. Sign up as a **Verified Authority** (enter your city and access code) to open the **Command Center** with live **Open-Meteo** weather/flood/AQI context and **OpenStreetMap**.
+2. Click anywhere on the map to position your target zone, pick a radius (`1 km / 3 km / 5 km / City`), and click **Add 4 Demo Residents** (or register a separate Citizen account in the same city).
+3. Choose a mode (**Flood**, **Heatwave**, **Storm / Smoke**, or **Wellness Check**) and click **Call citizens in zone**.
+4. In the Citizen dashboard (or using the demo reply buttons on a card), answer the ringing call and speak/send a distress reply — watch the live AI ask a contextual follow-up and populate the **AI Triage Card** with English translation, extracted facts, priority score, and reasoning.
+5. Let a second call hit **No Answer (30s)** to watch it auto-escalate under the **Needs Action** filter tab.
 
 ---
 

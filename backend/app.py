@@ -465,12 +465,17 @@ class StatelessTurnReq(BaseModel):
     tags: List[str] = []
     address_note: Optional[str] = None
     hazard_score: int = 50
+    custom_reason: Optional[str] = None
 
 
 @app.get("/api/ai/opening")
-async def ai_opening(hazard: str = "flood", language: str = "en"):
+async def ai_opening(hazard: str = "flood", language: str = "en", reason: str = ""):
     """Stateless opening voice prompt for Firestore-backed campaigns."""
-    return {"hazard": hazard, "language": language, "opening_prompt": get_opening_prompt(hazard, language)}
+    return {
+        "hazard": hazard,
+        "language": language,
+        "opening_prompt": get_opening_prompt(hazard, language, custom_reason=reason),
+    }
 
 
 @app.post("/api/ai/turn")
@@ -483,6 +488,7 @@ async def ai_turn(req: StatelessTurnReq):
         history=req.history,
         user_transcript=req.transcript,
         resident_profile=profile,
+        custom_reason=req.custom_reason or "",
     )
     sev = ai_out["triage"]["severity"]
     status = "help" if sev in ("CRITICAL", "WARNING") else "safe"

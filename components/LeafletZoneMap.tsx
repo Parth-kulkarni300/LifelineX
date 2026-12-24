@@ -5,11 +5,11 @@ import type { Map as LeafletMap, LayerGroup } from 'leaflet'
 import { CallDoc, UserProfile } from '@/lib/types'
 
 function statusColor(status?: string): string {
-  if (status === 'help') return '#ef4444'
-  if (status === 'no_answer') return '#f59e0b'
-  if (status === 'safe') return '#10b981'
-  if (status === 'calling') return '#38bdf8'
-  return '#94a3b8'
+  if (status === 'help') return '#e11d48'
+  if (status === 'no_answer') return '#d97706'
+  if (status === 'safe') return '#059669'
+  if (status === 'calling') return '#0284c7'
+  return '#475569'
 }
 
 export function LeafletZoneMap({
@@ -19,6 +19,9 @@ export function LeafletZoneMap({
   radiusKm,
   citizens,
   calls,
+  onCenterChange,
+  interactiveHint,
+  heightClass = 'h-[400px]',
 }: {
   centerLat: number
   centerLon: number
@@ -26,10 +29,15 @@ export function LeafletZoneMap({
   radiusKm: number
   citizens: UserProfile[]
   calls: CallDoc[]
+  onCenterChange?: (lat: number, lon: number) => void
+  interactiveHint?: string
+  heightClass?: string
 }) {
   const containerRef = useRef<HTMLDivElement | null>(null)
   const mapRef = useRef<LeafletMap | null>(null)
   const layerRef = useRef<LayerGroup | null>(null)
+  const onCenterRef = useRef(onCenterChange)
+  onCenterRef.current = onCenterChange
 
   useEffect(() => {
     let active = true
@@ -40,16 +48,22 @@ export function LeafletZoneMap({
 
       const map = L.map(containerRef.current, {
         center: [centerLat, centerLon],
-        zoom: 13,
+        zoom: radiusKm <= 1.5 ? 14 : radiusKm >= 8 ? 11 : 13,
         zoomControl: true,
         attributionControl: true,
       })
 
-      L.tileLayer('https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png', {
-        attribution: '&copy; OpenStreetMap &copy; CARTO',
-        subdomains: 'abcd',
+      // 100% free standard OpenStreetMap tiles — zero API key required
+      L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
+        attribution: '&copy; OpenStreetMap contributors',
         maxZoom: 19,
       }).addTo(map)
+
+      map.on('click', (ev) => {
+        if (onCenterRef.current) {
+          onCenterRef.current(Number(ev.latlng.lat.toFixed(6)), Number(ev.latlng.lng.toFixed(6)))
+        }
+      })
 
       layerRef.current = L.layerGroup().addTo(map)
       mapRef.current = map
@@ -67,7 +81,6 @@ export function LeafletZoneMap({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
-  // Re-center and draw geofence + live citizen/call pins
   useEffect(() => {
     const sync = async () => {
       const map = mapRef.current
@@ -76,28 +89,29 @@ export function LeafletZoneMap({
       const L = (await import('leaflet')).default
 
       layer.clearLayers()
-      map.setView([centerLat, centerLon], 13, { animate: true })
+      const zoom = radiusKm <= 1.5 ? 14 : radiusKm >= 8 ? 11 : 13
+      map.setView([centerLat, centerLon], zoom, { animate: true })
 
-      // 3 km authority geofence circle
+      // Target hazard circle
       L.circle([centerLat, centerLon], {
         radius: radiusKm * 1000,
-        color: '#38bdf8',
+        color: '#e11d48',
         weight: 2,
-        opacity: 0.7,
-        fillColor: '#0ea5e9',
-        fillOpacity: 0.08,
-        dashArray: '6 6',
+        opacity: 0.85,
+        fillColor: '#e11d48',
+        fillOpacity: 0.1,
+        dashArray: '8 6',
       }).addTo(layer)
 
-      // Authority HQ pin
+      // Center pin (hazard center)
       L.circleMarker([centerLat, centerLon], {
         radius: 8,
         color: '#ffffff',
-        weight: 2,
-        fillColor: '#0284c7',
+        weight: 3,
+        fillColor: '#e11d48',
         fillOpacity: 1,
       })
-        .bindPopup(`<div style="font-size:12px;"><strong>Command HQ</strong><br/>${cityDisplay}<br/>Radius: ${radiusKm} km</div>`)
+        .bindPopup(`<div style="font-size:13px;"><strong>Target Zone Center</strong><br/>${cityDisplay}<br/>Radius: ${radiusKm} km</div>`)
         .addTo(layer)
 
       const callsByUid = new Map<string, CallDoc>()
@@ -110,25 +124,23 @@ export function LeafletZoneMap({
 
         const marker = L.circleMarker([citizen.lat, citizen.lon], {
           radius,
-          color: '#0f172a',
-          weight: 2,
+          color: '#ffffff',
+          weight: 2.5,
           fillColor: color,
           fillOpacity: 0.95,
         })
 
-        const statusLabel = call ? call.status.replace(/_/g, ' ').toUpperCase() : 'REGISTERED (STANDBY)'
-        const tagsStr = citizen.tags.length ? citizen.tags.join(', ').replace(/_/g, ' ') : 'None'
+        const statusLabel = call ? call.status.replace(/_/g, ' ').toUpperCase() : 'REGISTERED'
+        const optTags = citizen.tags?.length ? `<br/><b>Priority info:</b> ${citizen.tags.join(', ').replace(/_/g, ' ')}` : ''
         const popupHtml = `
-          <div style="font-size:12px; min-width:190px; color:#0f172a;">
-            <strong style="font-size:13px;">${citizen.name}</strong><br/>
-            <span style="display:inline-block;margin:4px 0;padding:2px 6px;border-radius:6px;background:${color};color:#fff;font-size:10px;font-weight:700;">
+          <div style="font-size:13px; min-width:200px; color:#0f172a; line-height:1.45;">
+            <strong style="font-size:14px;">${citizen.name}</strong><br/>
+            <span style="display:inline-block;margin:4px 0;padding:2px 8px;border-radius:999px;background:${color};color:#fff;font-size:11px;font-weight:700;">
               ${statusLabel}
             </span><br/>
-            <b>Language:</b> ${citizen.language.toUpperCase()}<br/>
-            <b>Tags:</b> ${tagsStr}
+            <b>Language:</b> ${citizen.language.toUpperCase()}${optTags}
             ${call?.priorityScore ? `<br/><b>AI Priority:</b> ${call.priorityScore}/100` : ''}
-            ${call?.englishTranslation ? `<br/><i>"${call.englishTranslation}"</i>` : ''}
-            ${call?.triage?.reasoning ? `<br/><span style="color:#475569;font-size:11px;">${call.triage.reasoning}</span>` : ''}
+            ${call?.englishTranslation ? `<br/><i style="color:#334155;">"${call.englishTranslation}"</i>` : ''}
           </div>
         `
         marker.bindPopup(popupHtml)
@@ -139,20 +151,22 @@ export function LeafletZoneMap({
   }, [centerLat, centerLon, cityDisplay, radiusKm, citizens, calls])
 
   return (
-    <div className="glass-card overflow-hidden rounded-2xl">
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800/80 px-4 py-3">
+    <div className="soft-card overflow-hidden rounded-3xl">
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 px-6 py-4">
         <div>
-          <p className="text-[10px] font-bold uppercase tracking-wider text-sky-400">Live OpenStreetMap · City-Scoped</p>
-          <p className="text-sm font-bold text-white">{cityDisplay} ({radiusKm.toFixed(1)} km Geofence)</p>
+          <h3 className="text-base font-bold text-slate-900">{cityDisplay}</h3>
+          <p className="text-xs text-slate-500">
+            {interactiveHint || `OpenStreetMap · ${radiusKm} km target area`}
+          </p>
         </div>
-        <div className="flex flex-wrap gap-3 text-[11px] text-slate-300">
-          <span className="inline-flex items-center gap-1"><span className="h-2.5 w-2.5 rounded-full bg-red-500" />Help</span>
-          <span className="inline-flex items-center gap-1"><span className="h-2.5 w-2.5 rounded-full bg-amber-400" />No Answer</span>
-          <span className="inline-flex items-center gap-1"><span className="h-2.5 w-2.5 rounded-full bg-sky-400" />Calling</span>
-          <span className="inline-flex items-center gap-1"><span className="h-2.5 w-2.5 rounded-full bg-emerald-400" />Safe</span>
+        <div className="flex flex-wrap gap-3 text-xs font-medium text-slate-600">
+          <span className="inline-flex items-center gap-1.5"><span className="h-2.5 w-2.5 rounded-full bg-rose-600" />Needs Help</span>
+          <span className="inline-flex items-center gap-1.5"><span className="h-2.5 w-2.5 rounded-full bg-amber-500" />No Answer</span>
+          <span className="inline-flex items-center gap-1.5"><span className="h-2.5 w-2.5 rounded-full bg-sky-600" />Calling</span>
+          <span className="inline-flex items-center gap-1.5"><span className="h-2.5 w-2.5 rounded-full bg-emerald-600" />Safe</span>
         </div>
       </div>
-      <div ref={containerRef} className="h-[340px] w-full bg-slate-950" />
+      <div ref={containerRef} className={`${heightClass} w-full`} />
     </div>
   )
 }

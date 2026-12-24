@@ -220,11 +220,15 @@ export async function launchFirestoreCampaign(
   authority: UserProfile,
   citizens: UserProfile[],
   hazard: HazardMode,
-  triggerSource: 'authority' | 'auto_sensor' | 'caregiver_schedule',
-  hazardScore: number
+  hazardScore: number,
+  options?: { centerLat?: number; centerLon?: number; radiusKm?: number; customReason?: string }
 ): Promise<CampaignDoc> {
   const db = getFirebaseDb()
   const now = new Date().toISOString()
+  const centerLat = options?.centerLat ?? authority.lat
+  const centerLon = options?.centerLon ?? authority.lon
+  const radiusKm = options?.radiusKm ?? (authority.radiusKm || 3.0)
+  const customReason = (options?.customReason || '').trim()
 
   // End any previously active campaigns for this city first
   const prevQ = query(
@@ -241,19 +245,15 @@ export async function launchFirestoreCampaign(
   const campaign: CampaignDoc = {
     id: campaignId,
     hazard,
-    triggerSource,
-    triggeredBy:
-      triggerSource === 'auto_sensor'
-        ? 'Open-Meteo Automated Threshold'
-        : triggerSource === 'caregiver_schedule'
-        ? `Scheduled Wellness (${authority.agencyName || authority.name})`
-        : authority.agencyName || authority.name,
+    ...(customReason ? { customReason } : {}),
+    triggerSource: 'authority',
+    triggeredBy: authority.agencyName || authority.name,
     authorityUid: authority.uid,
     city: authority.city,
     cityDisplay: authority.cityDisplay,
-    lat: authority.lat,
-    lon: authority.lon,
-    radiusKm: authority.radiusKm || 3.0,
+    lat: centerLat,
+    lon: centerLon,
+    radiusKm,
     hazardScore,
     status: 'active',
     createdAt: now,
@@ -266,7 +266,9 @@ export async function launchFirestoreCampaign(
   await Promise.all(
     uniqueLangs.map(async (lang) => {
       try {
-        const res = await fetch(`/api/ai/opening?hazard=${hazard}&language=${lang}`)
+        const qs = new URLSearchParams({ hazard, language: lang })
+        if (customReason) qs.set('reason', customReason)
+        const res = await fetch(`/api/ai/opening?${qs.toString()}`)
         if (res.ok) {
           const j = await res.json()
           openings[lang] = j.opening_prompt
@@ -275,16 +277,18 @@ export async function launchFirestoreCampaign(
         // fallback below
       }
       if (!openings[lang]) {
-        openings[lang] = `This is LifelineX Safety Check-In for ${hazard}. Are you safe right now?`
+        openings[lang] = customReason
+          ? `This is LifelineX Emergency Check-In. Local authorities issued an alert regarding: ${customReason}. Are you safe right now?`
+          : `This is LifelineX Safety Check-In for ${hazard}. Are you safe right now?`
       }
     })
   )
 
   const callBatch = writeBatch(db)
   for (const citizen of citizens) {
-    const distKm = haversineKm(authority.lat, authority.lon, citizen.lat, citizen.lon)
-    const inZone = distKm <= (authority.radiusKm || 3.0) || (hazard === 'elderly' && citizen.tags.includes('elderly'))
-    const bearing = compassBearing(authority.lat, authority.lon, citizen.lat, citizen.lon)
+    const distKm = haversineKm(centerLat, centerLon, citizen.lat, citizen.lon)
+    const inZone = distKm <= radiusKm
+    const bearing = compassBearing(centerLat, centerLon, citizen.lat, citizen.lon)
     const opening = openings[citizen.language || 'en']
 
     const callDoc: CallDoc = {
@@ -303,6 +307,7 @@ export async function launchFirestoreCampaign(
       bearing,
       isDemo: Boolean(citizen.isDemo),
       hazard,
+      ...(customReason ? { customReason } : {}),
       status: inZone ? 'calling' : 'skipped_out_of_zone',
       openingPrompt: opening,
       history: inZone ? [{ role: 'ai', text: opening, timestamp: now }] : [],
