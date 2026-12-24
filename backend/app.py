@@ -491,7 +491,15 @@ async def ai_turn(req: StatelessTurnReq):
         custom_reason=req.custom_reason or "",
     )
     sev = ai_out["triage"]["severity"]
-    status = "help" if sev in ("CRITICAL", "WARNING") else "safe"
+    call_status = ai_out.get("call_status")
+    if call_status in ("calling", "help", "safe"):
+        status = call_status
+    elif sev == "CRITICAL":
+        status = "help"
+    elif sev == "SAFE":
+        status = "safe"
+    else:
+        status = "calling"
     priority = compute_priority_score(
         {"status": status, "triage": ai_out["triage"], "tags": req.tags},
         hazard_score=req.hazard_score,

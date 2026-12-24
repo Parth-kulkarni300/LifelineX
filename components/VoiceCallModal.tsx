@@ -2,13 +2,13 @@
 
 import { useEffect, useRef, useState } from 'react'
 import {
-  Bot,
   CheckCircle2,
   Loader2,
   Mic,
   MicOff,
   Phone,
   PhoneOff,
+  Radio,
   Send,
   Volume2,
   VolumeX,
@@ -29,7 +29,21 @@ interface SpeechRecLike {
   stop: () => void
 }
 
-function playRingTone() {
+function pickBestVoice(locale: string): SpeechSynthesisVoice | null {
+  if (typeof window === 'undefined' || !('speechSynthesis' in window)) return null
+  const voices = window.speechSynthesis.getVoices()
+  if (!voices.length) return null
+  const prefix = locale.split('-')[0].toLowerCase()
+  const matching = voices.filter((v) => v.lang.toLowerCase().startsWith(prefix))
+  const pool = matching.length ? matching : voices
+  // Prefer higher-quality neural/natural voices when available
+  const preferred = pool.find((v) =>
+    /natural|neural|google|microsoft|samantha|aria|jenny|ava|swara|madhur/i.test(v.name)
+  )
+  return preferred || pool[0] || null
+}
+
+function playUrgentRing() {
   try {
     const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext
     if (!AudioCtx) return
@@ -42,18 +56,18 @@ function playRingTone() {
     osc1.frequency.value = 440
     osc2.frequency.value = 480
     gain.gain.setValueAtTime(0.0001, ctx.currentTime)
-    gain.gain.exponentialRampToValueAtTime(0.06, ctx.currentTime + 0.05)
-    gain.gain.exponentialRampToValueAtTime(0.0001, ctx.currentTime + 0.85)
+    gain.gain.exponentialRampToValueAtTime(0.055, ctx.currentTime + 0.04)
+    gain.gain.exponentialRampToValueAtTime(0.0001, ctx.currentTime + 0.7)
     osc1.connect(gain)
     osc2.connect(gain)
     gain.connect(ctx.destination)
     osc1.start()
     osc2.start()
-    osc1.stop(ctx.currentTime + 0.9)
-    osc2.stop(ctx.currentTime + 0.9)
-    setTimeout(() => ctx.close().catch(() => {}), 1050)
+    osc1.stop(ctx.currentTime + 0.75)
+    osc2.stop(ctx.currentTime + 0.75)
+    setTimeout(() => ctx.close().catch(() => {}), 900)
   } catch {
-    // browsers may block audio before user gesture
+    // autoplay may block before gesture
   }
 }
 
@@ -62,13 +76,11 @@ export function VoiceCallModal({
   hazardScore,
   lang,
   onClose,
-  isPreview = false,
 }: {
   call: CallDoc
   hazardScore: number
   lang: SupportedLang
   onClose: () => void
-  isPreview?: boolean
 }) {
   const [stage, setStage] = useState<'ringing' | 'connected' | 'ended'>('ringing')
   const [secondsLeft, setSecondsLeft] = useState(30)
@@ -81,40 +93,32 @@ export function VoiceCallModal({
   const [speaking, setSpeaking] = useState(false)
   const [muted, setMuted] = useState(false)
   const [done, setDone] = useState(false)
-  const [lastSeverity, setLastSeverity] = useState<string | null>(call.triage?.severity || null)
-  const [lastProvider, setLastProvider] = useState<string | null>(call.aiProvider)
+  const [lastCallStatus, setLastCallStatus] = useState<'calling' | 'help' | 'safe'>('calling')
   const [endedReason, setEndedReason] = useState<'escalated' | 'completed'>('escalated')
   const recRef = useRef<SpeechRecLike | null>(null)
   const scrollRef = useRef<HTMLDivElement | null>(null)
   const meta = HAZARD_META[call.hazard] || HAZARD_META.custom
 
-  // Auto-scroll transcript to bottom
   useEffect(() => {
     scrollRef.current?.scrollTo({ top: scrollRef.current.scrollHeight, behavior: 'smooth' })
   }, [messages, sending])
 
-  // Gentle incoming ringtone pulse
   useEffect(() => {
     if (stage !== 'ringing' || muted) return
-    playRingTone()
-    const iv = setInterval(() => playRingTone(), 2600)
+    playUrgentRing()
+    const iv = setInterval(() => playUrgentRing(), 2400)
     return () => clearInterval(iv)
   }, [stage, muted])
 
-  // 30s escalation countdown
   useEffect(() => {
     if (stage !== 'ringing') return
     if (secondsLeft <= 0) {
       setEndedReason('escalated')
-      if (isPreview) {
-        setStage('ended')
-        return
-      }
       markCallOutcome(
         call.campaignId,
         call,
         'no_answer',
-        'No answer after 30 seconds — escalated for a welfare check.',
+        'No answer after 30 seconds — escalated for welfare check.',
         hazardScore
       )
         .catch(() => {})
@@ -123,14 +127,11 @@ export function VoiceCallModal({
     }
     const timer = setTimeout(() => setSecondsLeft((s) => s - 1), 1000)
     return () => clearTimeout(timer)
-  }, [stage, secondsLeft, call, hazardScore, isPreview])
+  }, [stage, secondsLeft, call, hazardScore])
 
-  // Cleanup TTS on unmount
   useEffect(() => {
     return () => {
-      if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
-        window.speechSynthesis.cancel()
-      }
+      if (typeof window !== 'undefined' && 'speechSynthesis' in window) window.speechSynthesis.cancel()
       try {
         recRef.current?.stop()
       } catch {
@@ -144,15 +145,19 @@ export function VoiceCallModal({
     try {
       window.speechSynthesis.cancel()
       const utter = new SpeechSynthesisUtterance(text)
-      utter.lang = getSpeechLocale(lang)
-      utter.rate = 0.98
+      const locale = getSpeechLocale(lang)
+      utter.lang = locale
+      const voice = pickBestVoice(locale)
+      if (voice) utter.voice = voice
+      // Slightly brisker, serious emergency dispatch cadence
+      utter.rate = 1.04
+      utter.pitch = 0.96
       utter.onstart = () => setSpeaking(true)
       utter.onend = () => setSpeaking(false)
       utter.onerror = () => setSpeaking(false)
       setSpeaking(true)
       window.speechSynthesis.speak(utter)
-      // Fallback clear in case browser doesn't fire onend reliably
-      const estMs = Math.max(2500, Math.min(12000, text.length * 75))
+      const estMs = Math.max(2000, Math.min(12000, text.length * 70))
       setTimeout(() => {
         if (!window.speechSynthesis.speaking) setSpeaking(false)
       }, estMs)
@@ -169,15 +174,13 @@ export function VoiceCallModal({
   const handleDecline = async () => {
     window.speechSynthesis?.cancel()
     setSpeaking(false)
-    if (!isPreview) {
-      await markCallOutcome(
-        call.campaignId,
-        call,
-        'no_answer',
-        'Call declined/unanswered during active alert — escalated for welfare check.',
-        hazardScore
-      ).catch(() => {})
-    }
+    await markCallOutcome(
+      call.campaignId,
+      call,
+      'no_answer',
+      'Call declined during active emergency alert — escalated for welfare check.',
+      hazardScore
+    ).catch(() => {})
     onClose()
   }
 
@@ -211,33 +214,33 @@ export function VoiceCallModal({
       })
       if (res.ok) {
         const json = await res.json()
-        const aiReply = json.ai?.reply || 'Thank you, emergency dispatch has your update.'
+        const aiReply = json.ai?.reply || 'Copy. Confirm immediately if you are safe or need rescue.'
         const aiMsg: CallMessage = { role: 'ai', text: aiReply, timestamp: new Date().toISOString() }
         const fullHistory = [...nextHistory, aiMsg]
+        const nextStatus: 'calling' | 'help' | 'safe' =
+          json.status === 'safe' ? 'safe' : json.status === 'help' ? 'help' : 'calling'
+
         setMessages(fullHistory)
-        setLastProvider(json.ai?.provider || null)
-        setLastSeverity(json.ai?.triage?.severity || null)
+        setLastCallStatus(nextStatus)
         setDone(Boolean(json.ai?.done))
         speakText(aiReply)
 
-        if (!isPreview) {
-          await updateCallAfterTurn(call.campaignId, call.citizenUid, {
-            history: fullHistory,
-            englishTranslation: json.ai?.english_translation || text,
-            triage: json.ai?.triage,
-            status: json.status === 'safe' ? 'safe' : 'help',
-            aiProvider: json.ai?.provider || 'fallback',
-            aiModel: json.ai?.model || 'deterministic-local-rules',
-            priorityScore: json.priority_score ?? 50,
-          })
-        }
+        await updateCallAfterTurn(call.campaignId, call.citizenUid, {
+          history: fullHistory,
+          englishTranslation: json.ai?.english_translation || text,
+          triage: json.ai?.triage,
+          status: nextStatus,
+          aiProvider: json.ai?.provider || 'fallback',
+          aiModel: json.ai?.model || 'deterministic-local-rules',
+          priorityScore: json.priority_score ?? (nextStatus === 'calling' ? 35 : nextStatus === 'safe' ? 0 : 75),
+        })
       }
     } catch {
       setMessages((prev) => [
         ...prev,
         {
           role: 'ai',
-          text: 'Connection issue. Please dial official emergency services if you are in danger.',
+          text: 'Network interruption. If you are in immediate danger, dial official emergency services now.',
           timestamp: new Date().toISOString(),
         },
       ])
@@ -262,7 +265,7 @@ export function VoiceCallModal({
     }
     const SR = win.SpeechRecognition || win.webkitSpeechRecognition
     if (!SR) {
-      alert('Voice input is not supported in this browser — type your message below or use Chrome/Edge.')
+      alert('Speech recognition is unavailable in this browser. Type your response below or use Chrome/Edge.')
       return
     }
     window.speechSynthesis?.cancel()
@@ -288,200 +291,175 @@ export function VoiceCallModal({
     rec.start()
   }
 
-  const orbState = sending ? 'thinking' : speaking ? 'speaking' : listening ? 'listening' : 'idle'
-  const orbStatusText =
-    orbState === 'speaking'
-      ? 'AI is speaking…'
-      : orbState === 'listening'
-      ? 'Listening to your voice…'
-      : orbState === 'thinking'
-      ? 'Thinking with AI…'
-      : 'Connected · Ready'
-  const orbColor =
-    orbState === 'speaking' ? '#e11d48' : orbState === 'listening' ? '#059669' : orbState === 'thinking' ? '#4f46e5' : '#64748b'
+  const activeState = sending ? 'processing' : speaking ? 'speaking' : listening ? 'listening' : 'standby'
+  const waveColor =
+    activeState === 'speaking' ? '#dc2626' : activeState === 'listening' ? '#059669' : '#64748b'
 
   return (
-    <div className="fixed inset-0 z-[1000] grid place-items-center bg-slate-900/55 p-4 backdrop-blur-md">
-      <div className="anim-rise flex h-[680px] max-h-[92vh] w-full max-w-[400px] flex-col overflow-hidden rounded-[36px] border border-white/70 bg-white shadow-2xl">
-        {/* Top Phone Bar */}
-        <div className="flex items-center justify-between border-b border-slate-100 bg-slate-50/70 px-6 py-3.5">
-          <div className="flex items-center gap-2">
-            <span className="text-sm font-extrabold text-slate-900">
-              Lifeline<span className="text-rose-600">X</span>
-            </span>
-            {isPreview && (
-              <span className="rounded-full bg-indigo-50 px-2 py-0.5 text-[10px] font-bold text-indigo-700">
-                Test Call
-              </span>
-            )}
-          </div>
-          <div className="flex items-center gap-2">
-            <button
-              type="button"
-              onClick={() => {
-                const next = !muted
-                setMuted(next)
-                if (next) {
-                  window.speechSynthesis?.cancel()
-                  setSpeaking(false)
-                }
-              }}
-              className="grid h-7 w-7 cursor-pointer place-items-center rounded-full bg-white text-slate-600 ring-1 ring-slate-200 hover:bg-slate-100"
-              title={muted ? 'Unmute voice' : 'Mute voice'}
-            >
-              {muted ? <VolumeX className="h-3.5 w-3.5" /> : <Volume2 className="h-3.5 w-3.5" />}
-            </button>
-            <span className="rounded-full bg-rose-50 px-3 py-1 text-xs font-semibold text-rose-700">
-              {meta.short} Alert
+    <div className="fixed inset-0 z-[1000] grid place-items-center bg-slate-950/65 p-4 backdrop-blur-sm">
+      <div className="anim-rise flex h-[640px] max-h-[92vh] w-full max-w-[420px] flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl">
+        {/* Urgent Top Bar */}
+        <div className="flex items-center justify-between bg-slate-950 px-5 py-3.5 text-white">
+          <div className="flex items-center gap-2.5">
+            <span className="flex h-2.5 w-2.5 rounded-full bg-red-500 animate-pulse" />
+            <span className="text-xs font-semibold uppercase tracking-wider text-slate-200">
+              Emergency Dispatch · {meta.short}
             </span>
           </div>
+          <button
+            type="button"
+            onClick={() => {
+              const next = !muted
+              setMuted(next)
+              if (next) {
+                window.speechSynthesis?.cancel()
+                setSpeaking(false)
+              }
+            }}
+            className="grid h-7 w-7 cursor-pointer place-items-center rounded-md bg-white/10 text-slate-200 hover:bg-white/20"
+            title={muted ? 'Unmute audio' : 'Mute audio'}
+          >
+            {muted ? <VolumeX className="h-3.5 w-3.5" /> : <Volume2 className="h-3.5 w-3.5" />}
+          </button>
         </div>
 
-        {/* STAGE 1: RINGING */}
+        {/* RINGING */}
         {stage === 'ringing' && (
-          <div className="flex flex-1 flex-col items-center justify-between px-6 py-10 text-center">
+          <div className="flex flex-1 flex-col items-center justify-between px-7 py-10 text-center">
             <div>
-              <div className="relative mx-auto mb-7 grid h-32 w-32 place-items-center">
-                <span className="anim-pulse-soft absolute inset-0 rounded-full bg-rose-500/25" />
-                <span className="anim-pulse-soft absolute inset-3 rounded-full bg-rose-500/25" style={{ animationDelay: '0.6s' }} />
-                <span className="relative grid h-20 w-20 place-items-center rounded-full bg-gradient-to-br from-rose-500 to-rose-700 text-white shadow-xl shadow-rose-600/35">
-                  <Phone className="h-9 w-9" />
+              <div className="relative mx-auto mb-7 grid h-24 w-24 place-items-center">
+                <span className="anim-pulse-soft absolute inset-0 rounded-full bg-red-500/25" />
+                <span className="relative grid h-20 w-20 place-items-center rounded-full bg-red-600 text-white shadow-lg shadow-red-600/30">
+                  <Radio className="h-9 w-9" />
                 </span>
               </div>
-              <p className="text-xs font-bold uppercase tracking-wider text-rose-600">Incoming AI Safety Call</p>
-              <h2 className="mt-1 text-2xl font-extrabold text-slate-900">{meta.label}</h2>
+              <p className="text-xs font-bold uppercase tracking-widest text-red-600">Incoming Safety Verification</p>
+              <h2 className="mt-1.5 text-2xl font-bold tracking-tight text-slate-900">{meta.label}</h2>
               {call.customReason && (
-                <p className="mx-auto mt-2 max-w-[280px] rounded-2xl bg-rose-50 px-3.5 py-2 text-xs font-semibold text-rose-800">
-                  &ldquo;{call.customReason}&rdquo;
+                <p className="mt-3 rounded-lg border border-red-200 bg-red-50 px-3.5 py-2 text-xs font-medium text-red-800">
+                  {call.customReason}
                 </p>
               )}
-              <div className="mt-5 inline-flex items-center gap-2 rounded-full bg-amber-50 px-4 py-1.5 text-xs font-bold text-amber-800 ring-1 ring-amber-200">
-                Escalates in {secondsLeft}s if unanswered
-              </div>
-              <div className="mx-auto mt-3 h-1.5 w-48 overflow-hidden rounded-full bg-slate-100">
+              <p className="mt-5 text-xs font-medium text-slate-500">
+                Auto-escalates to local responders in{' '}
+                <strong className="font-bold text-slate-900 tabular-nums">{secondsLeft}s</strong> if unanswered
+              </p>
+              <div className="mx-auto mt-2.5 h-1.5 w-52 overflow-hidden rounded-full bg-slate-100">
                 <div
-                  className="h-full rounded-full bg-amber-500 transition-all duration-1000"
+                  className="h-full bg-red-600 transition-all duration-1000"
                   style={{ width: `${(secondsLeft / 30) * 100}%` }}
                 />
               </div>
             </div>
 
-            <div className="flex w-full justify-around pt-6">
+            <div className="flex w-full items-center justify-center gap-12 pt-6">
               <button type="button" onClick={handleDecline} className="flex cursor-pointer flex-col items-center gap-2">
-                <span className="grid h-16 w-16 place-items-center rounded-full bg-rose-100 text-rose-600 transition hover:bg-rose-600 hover:text-white">
-                  <PhoneOff className="h-7 w-7" />
+                <span className="grid h-14 w-14 place-items-center rounded-full border border-red-200 bg-red-50 text-red-600 transition hover:bg-red-600 hover:text-white">
+                  <PhoneOff className="h-6 w-6" />
                 </span>
-                <span className="text-xs font-semibold text-slate-600">Decline</span>
+                <span className="text-xs font-medium text-slate-600">Decline</span>
               </button>
               <button type="button" onClick={handleAnswer} className="flex cursor-pointer flex-col items-center gap-2">
-                <span className="grid h-16 w-16 place-items-center rounded-full bg-emerald-600 text-white shadow-lg shadow-emerald-600/35 transition hover:scale-105 hover:bg-emerald-500">
-                  <Phone className="h-7 w-7" />
+                <span className="grid h-14 w-14 place-items-center rounded-full bg-emerald-600 text-white shadow-md transition hover:bg-emerald-700">
+                  <Phone className="h-6 w-6" />
                 </span>
-                <span className="text-xs font-semibold text-slate-600">Answer</span>
+                <span className="text-xs font-medium text-slate-600">Answer</span>
               </button>
             </div>
           </div>
         )}
 
-        {/* STAGE 2: CONNECTED — LIVE AI SPEAKING ORB + CONVERSATION */}
+        {/* CONNECTED */}
         {stage === 'connected' && (
           <div className="flex flex-1 flex-col overflow-hidden">
-            {/* Hero AI Speaking Orb Panel */}
-            <div className="flex flex-col items-center border-b border-slate-100 bg-gradient-to-b from-slate-50 to-white px-4 pb-4 pt-5">
-              <div className="relative mb-3 grid h-20 w-20 place-items-center">
+            {/* Compact Operator Audio Strip */}
+            <div className="flex items-center justify-between border-b border-slate-200 bg-slate-50 px-5 py-3">
+              <div className="flex items-center gap-3">
                 <span
-                  className={`absolute inset-0 rounded-full ${
-                    orbState === 'speaking'
-                      ? 'bg-gradient-to-br from-rose-500 via-rose-600 to-orange-500 anim-orb-speak'
-                      : orbState === 'listening'
-                      ? 'bg-gradient-to-br from-emerald-500 to-teal-600 anim-orb-listen'
-                      : orbState === 'thinking'
-                      ? 'bg-gradient-to-br from-indigo-500 to-violet-600 anim-spin-slow'
-                      : 'bg-gradient-to-br from-slate-700 to-slate-900'
-                  }`}
-                />
-                <span className="relative z-10 grid h-16 w-16 place-items-center rounded-full bg-white/15 text-white backdrop-blur-sm">
-                  {orbState === 'thinking' ? (
-                    <Loader2 className="h-7 w-7 animate-spin" />
-                  ) : orbState === 'listening' ? (
-                    <Mic className="h-7 w-7" />
-                  ) : (
-                    <Bot className="h-7 w-7" />
-                  )}
-                </span>
-              </div>
-
-              <div className="flex items-center gap-2.5">
-                <span
-                  className={`text-xs font-extrabold ${
-                    orbState === 'speaking'
-                      ? 'text-rose-600'
-                      : orbState === 'listening'
-                      ? 'text-emerald-600'
-                      : orbState === 'thinking'
-                      ? 'text-indigo-600'
-                      : 'text-slate-600'
+                  className={`grid h-9 w-9 place-items-center rounded-lg text-white ${
+                    activeState === 'speaking'
+                      ? 'bg-red-600'
+                      : activeState === 'listening'
+                      ? 'bg-emerald-600'
+                      : activeState === 'processing'
+                      ? 'bg-slate-900'
+                      : 'bg-slate-700'
                   }`}
                 >
-                  {orbStatusText}
+                  {activeState === 'processing' ? (
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                  ) : activeState === 'listening' ? (
+                    <Mic className="h-4 w-4" />
+                  ) : (
+                    <Radio className="h-4 w-4" />
+                  )}
                 </span>
-                {lastProvider && (
-                  <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-bold uppercase text-slate-500">
-                    {lastProvider}
-                  </span>
-                )}
+                <div>
+                  <div className="text-xs font-bold text-slate-900">
+                    {activeState === 'speaking'
+                      ? 'Operator speaking'
+                      : activeState === 'listening'
+                      ? 'Listening…'
+                      : activeState === 'processing'
+                      ? 'Analyzing response…'
+                      : 'Line open'}
+                  </div>
+                  <div className="text-[11px] text-slate-500">
+                    Status:{' '}
+                    {lastCallStatus === 'help'
+                      ? 'Assistance flagged'
+                      : lastCallStatus === 'safe'
+                      ? 'Confirmed safe'
+                      : 'Awaiting confirmation'}
+                  </div>
+                </div>
               </div>
-
-              <div className="mt-2">
-                <LiveWaveform active={orbState !== 'idle'} color={orbColor} bars={16} />
-              </div>
+              <LiveWaveform active={activeState === 'speaking' || activeState === 'listening'} color={waveColor} bars={10} />
             </div>
 
-            {/* Live transcript */}
-            <div ref={scrollRef} className="flex-1 space-y-3 overflow-y-auto px-4 py-3">
+            {/* Transcript */}
+            <div ref={scrollRef} className="flex-1 space-y-3 overflow-y-auto px-5 py-4">
               {messages.map((m, idx) => (
-                <div key={idx} className={`anim-rise flex ${m.role === 'user' ? 'justify-end' : 'justify-start'}`}>
+                <div key={idx} className={`flex flex-col ${m.role === 'user' ? 'items-end' : 'items-start'}`}>
+                  <span className="mb-1 text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+                    {m.role === 'user' ? 'You' : 'Dispatch'}
+                  </span>
                   <div
-                    className={`max-w-[85%] rounded-2xl px-4 py-2.5 text-sm leading-relaxed ${
+                    className={`max-w-[88%] rounded-xl px-3.5 py-2.5 text-sm leading-relaxed ${
                       m.role === 'user'
-                        ? 'rounded-br-md bg-slate-900 text-white'
-                        : 'rounded-bl-md bg-slate-100 text-slate-800'
+                        ? 'bg-slate-900 text-white'
+                        : 'border border-slate-200 bg-slate-50 text-slate-900'
                     }`}
                   >
+                    {m.text}
                     {m.role === 'ai' && (
                       <button
                         type="button"
                         onClick={() => speakText(m.text)}
-                        className="mb-1 flex cursor-pointer items-center gap-1 text-[11px] font-bold text-rose-600 hover:text-rose-700"
+                        className="mt-1.5 flex cursor-pointer items-center gap-1 text-[11px] font-medium text-slate-500 hover:text-slate-900"
                       >
-                        <Volume2 className="h-3.5 w-3.5" /> Replay voice
+                        <Volume2 className="h-3 w-3" /> Replay audio
                       </button>
                     )}
-                    {m.text}
                   </div>
                 </div>
               ))}
-              {sending && (
-                <div className="flex items-center gap-2 px-2 text-xs font-medium text-indigo-600">
-                  <Loader2 className="h-3.5 w-3.5 animate-spin" /> AI is analyzing your reply…
-                </div>
-              )}
             </div>
 
-            {/* Input bar */}
-            <div className="border-t border-slate-100 bg-white p-3.5">
+            {/* Controls */}
+            <div className="border-t border-slate-200 bg-white p-4">
               <div className="flex items-center gap-2">
                 <button
                   type="button"
                   onClick={toggleMic}
-                  className={`grid h-11 w-11 shrink-0 cursor-pointer place-items-center rounded-full transition ${
+                  className={`grid h-10 w-10 shrink-0 cursor-pointer place-items-center rounded-lg border transition ${
                     listening
-                      ? 'bg-emerald-600 text-white shadow-lg shadow-emerald-600/35'
-                      : 'bg-rose-50 text-rose-600 hover:bg-rose-100'
+                      ? 'border-emerald-600 bg-emerald-600 text-white'
+                      : 'border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100'
                   }`}
-                  title="Speak with microphone"
+                  title="Hold/toggle microphone"
                 >
-                  {listening ? <MicOff className="h-5 w-5" /> : <Mic className="h-5 w-5" />}
+                  {listening ? <MicOff className="h-4 w-4" /> : <Mic className="h-4 w-4" />}
                 </button>
                 <input
                   value={input}
@@ -489,33 +467,16 @@ export function VoiceCallModal({
                   onKeyDown={(e) => {
                     if (e.key === 'Enter') sendMessage()
                   }}
-                  placeholder={listening ? 'Listening…' : 'Tap mic or type reply…'}
-                  className="min-w-0 flex-1 rounded-full border border-slate-200 bg-slate-50 px-4 py-2.5 text-sm text-slate-900 focus:border-slate-900 focus:bg-white focus:outline-none"
+                  placeholder={listening ? 'Listening…' : 'Speak or type your status…'}
+                  className="min-w-0 flex-1 rounded-lg border border-slate-200 bg-white px-3.5 py-2 text-sm text-slate-900 focus:border-slate-900 focus:outline-none"
                 />
                 <button
                   type="button"
                   onClick={() => sendMessage()}
                   disabled={sending || !input.trim()}
-                  className="grid h-11 w-11 shrink-0 cursor-pointer place-items-center rounded-full bg-slate-900 text-white hover:bg-slate-800 disabled:opacity-40"
+                  className="grid h-10 w-10 shrink-0 cursor-pointer place-items-center rounded-lg bg-slate-900 text-white hover:bg-slate-800 disabled:opacity-40"
                 >
                   <Send className="h-4 w-4" />
-                </button>
-              </div>
-
-              <div className="mt-2 flex gap-2">
-                <button
-                  type="button"
-                  onClick={() => sendMessage(meta.samplePrompt)}
-                  className="flex-1 cursor-pointer rounded-full bg-rose-50 py-1.5 text-[11px] font-bold text-rose-700 hover:bg-rose-100"
-                >
-                  Sample: Need Help
-                </button>
-                <button
-                  type="button"
-                  onClick={() => sendMessage('I am safe right now with water and shelter.')}
-                  className="flex-1 cursor-pointer rounded-full bg-emerald-50 py-1.5 text-[11px] font-bold text-emerald-700 hover:bg-emerald-100"
-                >
-                  Sample: I&apos;m Safe
                 </button>
               </div>
 
@@ -531,15 +492,15 @@ export function VoiceCallModal({
                     onClose()
                   }
                 }}
-                className="mt-2.5 flex w-full cursor-pointer items-center justify-center gap-1.5 rounded-full bg-slate-100 py-2 text-xs font-bold text-slate-700 hover:bg-slate-200"
+                className="mt-3 flex w-full cursor-pointer items-center justify-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-100"
               >
                 {done ? (
                   <>
-                    <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600" /> Finish Call
+                    <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600" /> Close Logged Call
                   </>
                 ) : (
                   <>
-                    <PhoneOff className="h-3.5 w-3.5 text-rose-600" /> End Call
+                    <PhoneOff className="h-3.5 w-3.5 text-red-600" /> End Call
                   </>
                 )}
               </button>
@@ -547,51 +508,38 @@ export function VoiceCallModal({
           </div>
         )}
 
-        {/* STAGE 3: ENDED */}
+        {/* ENDED */}
         {stage === 'ended' && (
           <div className="flex flex-1 flex-col items-center justify-center px-8 text-center">
             {endedReason === 'completed' ? (
               <>
-                <div className="mb-4 grid h-16 w-16 place-items-center rounded-full bg-emerald-100 text-emerald-700">
-                  <CheckCircle2 className="h-8 w-8" />
+                <div className="mb-4 grid h-14 w-14 place-items-center rounded-full bg-emerald-50 text-emerald-700">
+                  <CheckCircle2 className="h-7 w-7" />
                 </div>
-                <h3 className="text-xl font-bold text-slate-900">Check-In Logged</h3>
-                {lastSeverity && (
-                  <span
-                    className={`mt-2 rounded-full px-3 py-1 text-xs font-bold ${
-                      lastSeverity === 'CRITICAL'
-                        ? 'bg-rose-100 text-rose-700'
-                        : lastSeverity === 'WARNING'
-                        ? 'bg-amber-100 text-amber-800'
-                        : 'bg-emerald-100 text-emerald-700'
-                    }`}
-                  >
-                    AI Status: {lastSeverity}
-                  </span>
-                )}
-                <p className="mt-3 text-sm leading-relaxed text-slate-500">
-                  {isPreview
-                    ? 'Preview call complete! In a real emergency alert, this triage summary syncs straight to your city authority queue.'
-                    : 'Your update has been shared in real time with your local emergency command desk.'}
+                <h3 className="text-lg font-bold text-slate-900">Response Logged</h3>
+                <p className="mt-2 text-sm text-slate-500">
+                  {lastCallStatus === 'help'
+                    ? 'Your location and distress summary have been escalated to your local emergency command desk.'
+                    : 'You are recorded as safe for this alert.'}
                 </p>
               </>
             ) : (
               <>
-                <div className="mb-4 grid h-16 w-16 place-items-center rounded-full bg-amber-100 text-amber-700">
-                  <PhoneOff className="h-7 w-7" />
+                <div className="mb-4 grid h-14 w-14 place-items-center rounded-full bg-amber-50 text-amber-700">
+                  <PhoneOff className="h-6 w-6" />
                 </div>
-                <h3 className="text-xl font-bold text-slate-900">Unanswered — Escalated</h3>
-                <p className="mt-2 text-sm leading-relaxed text-slate-500">
-                  No one answered within 30 seconds, so this case was escalated to local responders for a welfare check.
+                <h3 className="text-lg font-bold text-slate-900">Call Escalated</h3>
+                <p className="mt-2 text-sm text-slate-500">
+                  No response was received within 30 seconds. Local responders have been notified for a welfare check.
                 </p>
               </>
             )}
             <button
               type="button"
               onClick={onClose}
-              className="mt-6 w-full cursor-pointer rounded-full bg-slate-900 py-3 text-sm font-bold text-white hover:bg-slate-800"
+              className="mt-6 w-full cursor-pointer rounded-lg bg-slate-900 py-2.5 text-sm font-semibold text-white hover:bg-slate-800"
             >
-              Close
+              Done
             </button>
           </div>
         )}

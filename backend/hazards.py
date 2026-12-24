@@ -192,9 +192,60 @@ async def fetch_live_hazards(lat: float, lon: float) -> Dict[str, Any]:
 
 
 async def geocode_place(query: str) -> List[Dict[str, Any]]:
+    """Search exact streets, neighborhoods, landmarks, and cities using OpenStreetMap Nominatim (free, no key)."""
     q = (query or "").strip()
     if len(q) < 2:
         return []
+    try:
+        async with httpx.AsyncClient(timeout=8.0) as client:
+            r = await client.get(
+                "https://nominatim.openstreetmap.org/search",
+                params={"q": q, "format": "jsonv2", "addressdetails": 1, "limit": 7},
+                headers={"User-Agent": "LifelineX-Emergency-Dispatch/1.0"},
+            )
+            if r.status_code == 200:
+                items = r.json() or []
+                results: List[Dict[str, Any]] = []
+                for it in items:
+                    addr = it.get("address") or {}
+                    city = (
+                        addr.get("city")
+                        or addr.get("town")
+                        or addr.get("municipality")
+                        or addr.get("state_district")
+                        or addr.get("county")
+                        or it.get("name")
+                        or ""
+                    )
+                    street_or_area = (
+                        addr.get("road")
+                        or addr.get("suburb")
+                        or addr.get("neighbourhood")
+                        or addr.get("city_district")
+                        or addr.get("quarter")
+                        or it.get("name")
+                        or ""
+                    )
+                    state = addr.get("state") or ""
+                    country = addr.get("country") or ""
+                    parts = []
+                    for p in [street_or_area, city, state, country]:
+                        if p and p not in parts:
+                            parts.append(p)
+                    label = ", ".join(parts) or it.get("display_name") or q
+                    results.append(
+                        {
+                            "name": label,
+                            "short_name": street_or_area or city or q,
+                            "city": city or street_or_area or q,
+                            "lat": float(it["lat"]),
+                            "lon": float(it["lon"]),
+                        }
+                    )
+                if results:
+                    return results
+    except Exception:
+        pass
     try:
         async with httpx.AsyncClient(timeout=6.0) as client:
             r = await client.get(GEOCODE_URL, params={"name": q, "count": 6, "language": "en", "format": "json"})
@@ -204,6 +255,7 @@ async def geocode_place(query: str) -> List[Dict[str, Any]]:
                     {
                         "name": ", ".join(p for p in [it.get("name"), it.get("admin1"), it.get("country")] if p),
                         "short_name": it.get("name") or q,
+                        "city": it.get("name") or q,
                         "lat": float(it["latitude"]),
                         "lon": float(it["longitude"]),
                     }

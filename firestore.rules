@@ -38,6 +38,7 @@ service cloud.firestore {
       match /calls/{callId} {
         allow read: if isSignedIn() && (
           isAuthority() ||
+          callId == request.auth.uid ||
           resource.data.citizenUid == request.auth.uid
         );
         allow create: if isAuthority();

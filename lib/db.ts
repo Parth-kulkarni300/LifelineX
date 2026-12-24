@@ -16,7 +16,16 @@ import { compassBearing, haversineKm, offsetCoords } from './geo'
 import { CallDoc, CallMessage, CampaignDoc, DspMetrics, HazardMode, SupportedLang, TriageResult, UserProfile } from './types'
 
 export function normalizeCityKey(city: string): string {
-  return (city || '').trim().toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '')
+  const raw = (city || '').trim()
+  if (!raw) return ''
+  // If user selected a street/neighborhood like "Dharampeth, Nagpur City, Maharashtra, India",
+  // extract the city token ("Nagpur") and strip administrative suffixes like "City"/"District".
+  const parts = raw.split(',').map((p) => p.trim()).filter(Boolean)
+  const core = (parts.length >= 4 ? parts[1] : parts[0])
+    .toLowerCase()
+    .replace(/\b(city|urban|district|metropolitan|municipal corporation|taluka|tehsil)\b/g, '')
+    .trim()
+  return core.replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '')
 }
 
 export function computePriorityScore(
@@ -59,44 +68,92 @@ export async function updateUserProfile(uid: string, partial: Partial<UserProfil
   })
 }
 
-export function subscribeCityCitizens(cityKey: string, cb: (citizens: UserProfile[]) => void): () => void {
-  const q = query(
-    collection(getFirebaseDb(), 'users'),
-    where('role', '==', 'citizen'),
-    where('city', '==', cityKey)
+export function subscribeCityCitizens(
+  cityKey: string,
+  cb: (citizens: UserProfile[]) => void,
+  center?: { lat: number; lon: number; maxKm?: number }
+): () => void {
+  const q = query(collection(getFirebaseDb(), 'users'), where('role', '==', 'citizen'))
+  return onSnapshot(
+    q,
+    (snap) => {
+      const maxKm = center?.maxKm ?? 60
+      const items = snap.docs
+        .map((d) => d.data() as UserProfile)
+        .filter((c) => {
+          if (cityKey && c.city === cityKey) return true
+          if (center && typeof c.lat === 'number' && typeof c.lon === 'number') {
+            return haversineKm(center.lat, center.lon, c.lat, c.lon) <= maxKm
+          }
+          return false
+        })
+      cb(items)
+    },
+    (err) => {
+      console.error('[LifelineX] subscribeCityCitizens error:', err)
+    }
   )
-  return onSnapshot(q, (snap) => {
-    const items = snap.docs.map((d) => d.data() as UserProfile)
-    cb(items)
-  })
 }
 
-export function subscribeActiveCampaignForCity(cityKey: string, cb: (campaign: CampaignDoc | null) => void): () => void {
-  const q = query(
-    collection(getFirebaseDb(), 'campaigns'),
-    where('city', '==', cityKey),
-    where('status', '==', 'active')
-  )
-  return onSnapshot(q, (snap) => {
-    if (snap.empty) {
-      cb(null)
-      return
+export function subscribeActiveCampaignForCity(
+  cityKey: string,
+  cb: (campaign: CampaignDoc | null) => void,
+  location?: { lat: number; lon: number }
+): () => void {
+  const q = query(collection(getFirebaseDb(), 'campaigns'), where('status', '==', 'active'))
+  return onSnapshot(
+    q,
+    (snap) => {
+      const matched = snap.docs
+        .map((d) => d.data() as CampaignDoc)
+        .filter((c) => {
+          if (cityKey && c.city === cityKey) return true
+          if (location && typeof c.lat === 'number' && typeof c.lon === 'number') {
+            return haversineKm(location.lat, location.lon, c.lat, c.lon) <= Math.max((c.radiusKm || 3) + 20, 45)
+          }
+          return false
+        })
+        .sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''))
+      cb(matched[0] || null)
+    },
+    (err) => {
+      console.error('[LifelineX] subscribeActiveCampaignForCity error:', err)
     }
-    const sorted = snap.docs
-      .map((d) => d.data() as CampaignDoc)
-      .sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''))
-    cb(sorted[0])
-  })
+  )
 }
 
 export function subscribeCampaignCalls(campaignId: string, cb: (calls: CallDoc[]) => void): () => void {
   const q = query(collection(getFirebaseDb(), 'campaigns', campaignId, 'calls'))
-  return onSnapshot(q, (snap) => {
-    const list = snap.docs
-      .map((d) => d.data() as CallDoc)
-      .sort((a, b) => (b.priorityScore || 0) - (a.priorityScore || 0) || (b.updatedAt || '').localeCompare(a.updatedAt || ''))
-    cb(list)
-  })
+  return onSnapshot(
+    q,
+    (snap) => {
+      const list = snap.docs
+        .map((d) => d.data() as CallDoc)
+        .sort((a, b) => (b.priorityScore || 0) - (a.priorityScore || 0) || (b.updatedAt || '').localeCompare(a.updatedAt || ''))
+      cb(list)
+    },
+    (err) => {
+      console.error('[LifelineX] subscribeCampaignCalls error:', err)
+    }
+  )
+}
+
+export function subscribeCitizenCall(
+  campaignId: string,
+  citizenUid: string,
+  cb: (call: CallDoc | null) => void
+): () => void {
+  const ref = doc(getFirebaseDb(), 'campaigns', campaignId, 'calls', citizenUid)
+  return onSnapshot(
+    ref,
+    (snap) => {
+      cb(snap.exists() ? (snap.data() as CallDoc) : null)
+    },
+    (err) => {
+      console.error('[LifelineX] subscribeCitizenCall error:', err)
+      cb(null)
+    }
+  )
 }
 
 export function subscribeCitizenCallHistory(citizenUid: string, cityKey: string, cb: (calls: CallDoc[]) => void): () => void {
@@ -104,17 +161,27 @@ export function subscribeCitizenCallHistory(citizenUid: string, cityKey: string,
     collection(getFirebaseDb(), 'campaigns'),
     where('city', '==', cityKey)
   )
-  return onSnapshot(q, async (campSnap) => {
-    const results: CallDoc[] = []
-    for (const cDoc of campSnap.docs) {
-      const callSnap = await getDoc(doc(getFirebaseDb(), 'campaigns', cDoc.id, 'calls', citizenUid))
-      if (callSnap.exists()) {
-        results.push(callSnap.data() as CallDoc)
+  return onSnapshot(
+    q,
+    async (campSnap) => {
+      const results: CallDoc[] = []
+      for (const cDoc of campSnap.docs) {
+        try {
+          const callSnap = await getDoc(doc(getFirebaseDb(), 'campaigns', cDoc.id, 'calls', citizenUid))
+          if (callSnap.exists()) {
+            results.push(callSnap.data() as CallDoc)
+          }
+        } catch {
+          // Citizen was not part of this campaign or doc doesn't exist
+        }
       }
+      results.sort((a, b) => (b.updatedAt || '').localeCompare(a.updatedAt || ''))
+      cb(results)
+    },
+    (err) => {
+      console.error('[LifelineX] subscribeCitizenCallHistory error:', err)
     }
-    results.sort((a, b) => (b.updatedAt || '').localeCompare(a.updatedAt || ''))
-    cb(results)
-  })
+  )
 }
 
 export async function seedDemoResidentsInCity(authority: UserProfile): Promise<number> {
@@ -336,7 +403,7 @@ export async function updateCallAfterTurn(
     history: CallMessage[]
     englishTranslation: string
     triage: TriageResult
-    status: 'safe' | 'help'
+    status: 'calling' | 'safe' | 'help'
     aiProvider: string
     aiModel: string
     dspMetrics?: DspMetrics | null

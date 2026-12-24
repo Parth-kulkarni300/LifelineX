@@ -50,49 +50,44 @@ export function LandingView({ onSelectRole }: { onSelectRole: (role: UserRole) =
       <div className="mx-auto flex min-h-screen max-w-6xl flex-col justify-between px-6 py-8 sm:px-8">
         {/* Clean Nav */}
         <header className="flex items-center justify-between">
-          <div className="flex items-center gap-3">
-            <span className="grid h-10 w-10 place-items-center rounded-2xl bg-rose-600 text-white shadow-md shadow-rose-600/25">
-              <PhoneCall className="h-5 w-5" />
+          <div className="flex items-center gap-2.5">
+            <span className="grid h-9 w-9 place-items-center rounded-lg bg-slate-900 text-white">
+              <PhoneCall className="h-4.5 w-4.5" />
             </span>
-            <span className="text-xl font-extrabold tracking-tight text-slate-900">
-              Lifeline<span className="text-rose-600">X</span>
-            </span>
+            <span className="text-lg font-bold tracking-tight text-slate-900">LifelineX</span>
           </div>
 
           <div className="flex items-center gap-3">
-            <span className="hidden rounded-full bg-white px-3.5 py-1.5 text-xs font-semibold text-slate-600 shadow-xs ring-1 ring-slate-200 sm:inline-block">
+            <span className="hidden rounded-md border border-slate-200 bg-white px-3 py-1 text-xs font-medium text-slate-600 sm:inline-block">
               ForgeHacks Dec 2026
             </span>
             <button
               type="button"
               onClick={() => onSelectRole('authority')}
-              className="cursor-pointer rounded-full bg-slate-900 px-4 py-2 text-xs font-semibold text-white transition hover:bg-slate-800"
+              className="cursor-pointer rounded-lg bg-slate-900 px-4 py-2 text-xs font-semibold text-white transition hover:bg-slate-800"
             >
               Authority Login
             </button>
           </div>
         </header>
 
-        {/* Spacious Split Hero */}
+        {/* Split Hero */}
         <main className="my-12 grid items-center gap-12 lg:grid-cols-12">
           <div className="anim-rise lg:col-span-7">
-            <div className="mb-5 inline-flex items-center gap-2 rounded-full bg-rose-50 px-4 py-1.5 text-xs font-semibold text-rose-700 ring-1 ring-rose-200">
-              <span className="relative flex h-2 w-2">
-                <span className="anim-pulse-soft absolute inline-flex h-full w-full rounded-full bg-rose-500" />
-                <span className="relative inline-flex h-2 w-2 rounded-full bg-rose-600" />
-              </span>
-              Proactive AI Emergency Check-In
+            <div className="mb-5 inline-flex items-center gap-2 rounded-md border border-slate-200 bg-white px-3 py-1 text-xs font-medium text-slate-700">
+              <span className="h-2 w-2 rounded-full bg-red-600" />
+              Proactive Emergency Check-In Platform
             </div>
 
-            <h1 className="text-4xl font-extrabold leading-[1.08] tracking-tight text-slate-900 sm:text-5xl lg:text-6xl">
+            <h1 className="text-4xl font-bold leading-[1.08] tracking-tight text-slate-900 sm:text-5xl lg:text-[56px]">
               Alerts tell people
               <br />
               danger is coming.
               <br />
-              <span className="text-rose-600">We check who&apos;s safe.</span>
+              <span className="text-blue-600">We check who&apos;s safe.</span>
             </h1>
 
-            <p className="mt-6 max-w-xl text-base leading-relaxed text-slate-600 sm:text-lg">
+            <p className="mt-6 max-w-xl text-base leading-relaxed text-slate-600">
               One-way emergency texts leave authorities blind. <strong className="text-slate-900">LifelineX</strong> lets
               verified agencies call every citizen in a danger zone in their own language, triage voice replies with live AI,
               and escalate unanswered calls after 30 seconds.
@@ -102,7 +97,7 @@ export function LandingView({ onSelectRole }: { onSelectRole: (role: UserRole) =
               <button
                 type="button"
                 onClick={() => onSelectRole('citizen')}
-                className="group inline-flex cursor-pointer items-center gap-2 rounded-2xl bg-slate-900 px-6 py-4 text-sm font-bold text-white shadow-lg shadow-slate-900/15 transition hover:bg-slate-800 active:scale-[0.98]"
+                className="group inline-flex cursor-pointer items-center gap-2 rounded-lg bg-blue-600 px-5 py-3 text-sm font-semibold text-white transition hover:bg-blue-700"
               >
                 <User className="h-4 w-4" />
                 Citizen Sign In
@@ -112,9 +107,9 @@ export function LandingView({ onSelectRole }: { onSelectRole: (role: UserRole) =
               <button
                 type="button"
                 onClick={() => onSelectRole('authority')}
-                className="group inline-flex cursor-pointer items-center gap-2 rounded-2xl bg-white px-6 py-4 text-sm font-bold text-slate-900 shadow-sm ring-1 ring-slate-200 transition hover:bg-slate-50 hover:ring-slate-300 active:scale-[0.98]"
+                className="group inline-flex cursor-pointer items-center gap-2 rounded-lg border border-slate-300 bg-white px-5 py-3 text-sm font-semibold text-slate-900 transition hover:bg-slate-50"
               >
-                <ShieldCheck className="h-4 w-4 text-emerald-600" />
+                <ShieldCheck className="h-4 w-4 text-slate-700" />
                 Authority Command Center
               </button>
             </div>

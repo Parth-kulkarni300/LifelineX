@@ -5,11 +5,11 @@ import type { Map as LeafletMap, LayerGroup } from 'leaflet'
 import { CallDoc, UserProfile } from '@/lib/types'
 
 function statusColor(status?: string): string {
-  if (status === 'help') return '#e11d48'
+  if (status === 'help') return '#b91c1c'
   if (status === 'no_answer') return '#d97706'
   if (status === 'safe') return '#059669'
-  if (status === 'calling') return '#0284c7'
-  return '#475569'
+  if (status === 'calling') return '#2563eb'
+  return '#0f172a'
 }
 
 export function LeafletZoneMap({
@@ -21,7 +21,10 @@ export function LeafletZoneMap({
   calls,
   onCenterChange,
   interactiveHint,
-  heightClass = 'h-[400px]',
+  headerTitle,
+  heightClass = 'h-[360px]',
+  showFooter = true,
+  areaBadge,
 }: {
   centerLat: number
   centerLon: number
@@ -31,11 +34,15 @@ export function LeafletZoneMap({
   calls: CallDoc[]
   onCenterChange?: (lat: number, lon: number) => void
   interactiveHint?: string
+  headerTitle?: string
   heightClass?: string
+  showFooter?: boolean
+  areaBadge?: string
 }) {
   const containerRef = useRef<HTMLDivElement | null>(null)
   const mapRef = useRef<LeafletMap | null>(null)
   const layerRef = useRef<LayerGroup | null>(null)
+  const lastViewRef = useRef<string>('')
   const onCenterRef = useRef(onCenterChange)
   onCenterRef.current = onCenterChange
 
@@ -48,14 +55,12 @@ export function LeafletZoneMap({
 
       const map = L.map(containerRef.current, {
         center: [centerLat, centerLon],
-        zoom: radiusKm <= 1.5 ? 14 : radiusKm >= 8 ? 11 : 13,
+        zoom: radiusKm <= 1.5 ? 14 : radiusKm >= 10 ? 11 : 13,
         zoomControl: true,
-        attributionControl: true,
+        attributionControl: false,
       })
 
-      // 100% free standard OpenStreetMap tiles — zero API key required
       L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
-        attribution: '&copy; OpenStreetMap contributors',
         maxZoom: 19,
       }).addTo(map)
 
@@ -67,6 +72,7 @@ export function LeafletZoneMap({
 
       layerRef.current = L.layerGroup().addTo(map)
       mapRef.current = map
+      setTimeout(() => map.invalidateSize(), 120)
     }
     init()
 
@@ -89,30 +95,35 @@ export function LeafletZoneMap({
       const L = (await import('leaflet')).default
 
       layer.clearLayers()
-      const zoom = radiusKm <= 1.5 ? 14 : radiusKm >= 8 ? 11 : 13
-      map.setView([centerLat, centerLon], zoom, { animate: true })
+      const zoom = radiusKm <= 1.5 ? 14 : radiusKm >= 10 ? 11 : 13
+      const viewKey = `${centerLat.toFixed(5)}_${centerLon.toFixed(5)}_${zoom}`
+      if (lastViewRef.current !== viewKey) {
+        map.setView([centerLat, centerLon], zoom, { animate: true })
+        lastViewRef.current = viewKey
+      }
 
-      // Target hazard circle
-      L.circle([centerLat, centerLon], {
-        radius: radiusKm * 1000,
-        color: '#e11d48',
-        weight: 2,
-        opacity: 0.85,
-        fillColor: '#e11d48',
-        fillOpacity: 0.1,
-        dashArray: '8 6',
-      }).addTo(layer)
+      // Subtle dashed circle
+      if (radiusKm > 0) {
+        L.circle([centerLat, centerLon], {
+          radius: radiusKm * 1000,
+          color: '#b91c1c',
+          weight: 1.5,
+          opacity: 0.75,
+          fillColor: '#b91c1c',
+          fillOpacity: 0.06,
+          dashArray: '6 5',
+        }).addTo(layer)
+      }
 
-      // Center pin (hazard center)
-      L.circleMarker([centerLat, centerLon], {
-        radius: 8,
-        color: '#ffffff',
-        weight: 3,
-        fillColor: '#e11d48',
-        fillOpacity: 1,
-      })
-        .bindPopup(`<div style="font-size:13px;"><strong>Target Zone Center</strong><br/>${cityDisplay}<br/>Radius: ${radiusKm} km</div>`)
-        .addTo(layer)
+      if (onCenterRef.current) {
+        L.circleMarker([centerLat, centerLon], {
+          radius: 5,
+          color: '#b91c1c',
+          weight: 2,
+          fillColor: '#b91c1c',
+          fillOpacity: 0.35,
+        }).addTo(layer)
+      }
 
       const callsByUid = new Map<string, CallDoc>()
       calls.forEach((c) => callsByUid.set(c.citizenUid, c))
@@ -120,30 +131,38 @@ export function LeafletZoneMap({
       for (const citizen of citizens) {
         const call = callsByUid.get(citizen.uid)
         const color = statusColor(call?.status)
-        const radius = call?.status === 'help' ? 11 : call ? 9 : 7
+        const haloColor = call?.status === 'help' ? '#b91c1c' : call?.status === 'safe' ? '#059669' : '#0f172a'
+        // Subtle outer halo like reference map
+        L.circleMarker([citizen.lat, citizen.lon], {
+          radius: 13,
+          color: haloColor,
+          weight: 0,
+          fillColor: haloColor,
+          fillOpacity: 0.14,
+        }).addTo(layer)
 
         const marker = L.circleMarker([citizen.lat, citizen.lon], {
-          radius,
+          radius: call?.status === 'help' ? 7 : 6,
           color: '#ffffff',
           weight: 2.5,
           fillColor: color,
-          fillOpacity: 0.95,
+          fillOpacity: 1,
         })
 
-        const statusLabel = call ? call.status.replace(/_/g, ' ').toUpperCase() : 'REGISTERED'
-        const optTags = citizen.tags?.length ? `<br/><b>Priority info:</b> ${citizen.tags.join(', ').replace(/_/g, ' ')}` : ''
-        const popupHtml = `
-          <div style="font-size:13px; min-width:200px; color:#0f172a; line-height:1.45;">
-            <strong style="font-size:14px;">${citizen.name}</strong><br/>
-            <span style="display:inline-block;margin:4px 0;padding:2px 8px;border-radius:999px;background:${color};color:#fff;font-size:11px;font-weight:700;">
-              ${statusLabel}
-            </span><br/>
-            <b>Language:</b> ${citizen.language.toUpperCase()}${optTags}
-            ${call?.priorityScore ? `<br/><b>AI Priority:</b> ${call.priorityScore}/100` : ''}
+        const statusLabel = call ? call.status.replace(/_/g, ' ').toUpperCase() : 'LIVE LOCATION'
+        marker.bindTooltip(`${citizen.name} · ${citizen.cityDisplay.split(',')[0]}`, {
+          direction: 'top',
+          offset: [0, -10],
+        })
+        marker.bindPopup(`
+          <div style="font-size:12px;min-width:190px;color:#0f172a;line-height:1.45;">
+            <strong>${citizen.name}</strong><br/>
+            <span style="color:#475569;">${citizen.cityDisplay}</span><br/>
+            <span style="color:#94a3b8;font-family:monospace;font-size:11px;">${citizen.lat.toFixed(5)}, ${citizen.lon.toFixed(5)}</span><br/>
+            <span style="display:inline-block;margin:4px 0;padding:1px 7px;border-radius:4px;background:${color};color:#fff;font-size:10px;font-weight:700;">${statusLabel}</span>
             ${call?.englishTranslation ? `<br/><i style="color:#334155;">"${call.englishTranslation}"</i>` : ''}
           </div>
-        `
-        marker.bindPopup(popupHtml)
+        `)
         marker.addTo(layer)
       }
     }
@@ -151,22 +170,35 @@ export function LeafletZoneMap({
   }, [centerLat, centerLon, cityDisplay, radiusKm, citizens, calls])
 
   return (
-    <div className="soft-card overflow-hidden rounded-3xl">
-      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 px-6 py-4">
-        <div>
-          <h3 className="text-base font-bold text-slate-900">{cityDisplay}</h3>
-          <p className="text-xs text-slate-500">
-            {interactiveHint || `OpenStreetMap · ${radiusKm} km target area`}
-          </p>
-        </div>
-        <div className="flex flex-wrap gap-3 text-xs font-medium text-slate-600">
-          <span className="inline-flex items-center gap-1.5"><span className="h-2.5 w-2.5 rounded-full bg-rose-600" />Needs Help</span>
-          <span className="inline-flex items-center gap-1.5"><span className="h-2.5 w-2.5 rounded-full bg-amber-500" />No Answer</span>
-          <span className="inline-flex items-center gap-1.5"><span className="h-2.5 w-2.5 rounded-full bg-sky-600" />Calling</span>
-          <span className="inline-flex items-center gap-1.5"><span className="h-2.5 w-2.5 rounded-full bg-emerald-600" />Safe</span>
-        </div>
+    <div className="flex h-full flex-col overflow-hidden rounded-xl border border-slate-200/80 bg-white shadow-[0_1px_2px_rgba(15,23,42,0.03)]">
+      {/* Header matching reference */}
+      <div className="flex flex-wrap items-center justify-between gap-2 px-5 py-3.5">
+        <h3 className="text-[14px] font-semibold text-slate-900">
+          {headerTitle || cityDisplay}
+        </h3>
+        <span className="font-mono text-xs text-slate-500 tabular-nums">
+          {centerLat.toFixed(4)}, {centerLon.toFixed(4)}
+        </span>
       </div>
-      <div ref={containerRef} className={`${heightClass} w-full`} />
+
+      {/* Map canvas */}
+      <div className="relative flex-1">
+        <div ref={containerRef} className={`${heightClass} w-full`} />
+        {areaBadge && (
+          <div className="pointer-events-none absolute bottom-3 left-3 z-[400] inline-flex items-center gap-1.5 rounded-md border border-slate-200/90 bg-white/95 px-2.5 py-1 text-xs font-medium text-slate-800 shadow-xs backdrop-blur-xs">
+            <span className="h-2 w-2 rounded-full bg-emerald-600" />
+            {areaBadge}
+          </div>
+        )}
+      </div>
+
+      {/* Clean subtle footer */}
+      {showFooter && (
+        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 px-5 py-2.5 text-[11.5px] text-slate-500">
+          <span>{interactiveHint || 'Live GPS pin synced with city dispatch'}</span>
+          <span className="font-mono text-[11px] text-slate-400">&copy; OpenStreetMap contributors</span>
+        </div>
+      )}
     </div>
   )
 }

@@ -87,7 +87,7 @@ export function AuthView({
       name: name.trim() || fbUser.displayName || (role === 'authority' ? 'City Dispatcher' : 'Citizen'),
       email: fbUser.email || email.trim(),
       phone: phone.trim(),
-      city: normalizeCityKey(selectedCity.cityDisplay),
+      city: normalizeCityKey(selectedCity.cityName || selectedCity.cityDisplay),
       cityDisplay: selectedCity.cityDisplay,
       lat: selectedCity.lat,
       lon: selectedCity.lon,
@@ -328,6 +328,14 @@ export function AuthView({
                   value={selectedCity?.cityDisplay || ''}
                   onSelect={setSelectedCity}
                   showGpsButton={role === 'citizen'}
+                  showMapPicker={role === 'citizen'}
+                  initialLat={selectedCity?.lat}
+                  initialLon={selectedCity?.lon}
+                  placeholder={
+                    role === 'authority'
+                      ? 'Search city (e.g., Nagpur, Maharashtra)'
+                      : 'Search exact street or area (e.g., Dharampeth, Nagpur)'
+                  }
                 />
                 {selectedCity && (
                   <p className="mt-1.5 text-xs font-medium text-emerald-700">

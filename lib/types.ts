@@ -67,7 +67,7 @@ export interface LiveHazards {
 }
 
 export interface TriageResult {
-  severity: 'CRITICAL' | 'WARNING' | 'SAFE'
+  severity: 'CRITICAL' | 'WARNING' | 'SAFE' | 'PENDING'
   people_at_risk: number
   injuries: string | null
   mobility_issue: boolean
