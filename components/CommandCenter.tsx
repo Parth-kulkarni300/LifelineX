@@ -6,21 +6,22 @@ import {
   Activity,
   AlertTriangle,
   CheckCircle2,
+  ChevronLeft,
+  ChevronRight,
   CloudRain,
-  Crosshair,
   Gauge,
   Loader2,
-  Map as MapIcon,
+  LogOut,
+  MapPin,
   PhoneCall,
-  PhoneIncoming,
-  Radio,
   RefreshCw,
   RotateCcw,
   Search,
+  ShieldCheck,
+  Sparkles,
   Thermometer,
   Trash2,
   UserPlus,
-  Users,
   Wind,
 } from 'lucide-react'
 import { CallDoc, CampaignDoc, HazardMode, LiveHazards, UserProfile } from '@/lib/types'
@@ -36,39 +37,35 @@ import {
   subscribeActiveCampaignForCity,
   subscribeCampaignCalls,
   subscribeCityCitizens,
-  updateCallAfterTurn,
 } from '@/lib/db'
-import { AppShell } from './AppShell'
-import { HazardBadge, HazardIcon } from './HazardBadge'
+import { HazardIcon } from './HazardBadge'
 import { LeafletZoneMap } from './LeafletZoneMap'
-import { TriageCard } from './TriageCard'
 
 const LAUNCH_MODES: HazardMode[] = ['flood', 'heatwave', 'storm', 'custom']
-const CUSTOM_SUGGESTIONS = ['Building fire', 'Gas leak', 'Evacuation order', 'Road collapse']
+const PRESET_RADII = [1, 3, 5]
 
 export function CommandCenter({ profile }: { profile: UserProfile }) {
-  const [nav, setNav] = useState<'map' | 'queue' | 'residents'>('map')
   const [hazards, setHazards] = useState<LiveHazards | null>(null)
   const [loadingHz, setLoadingHz] = useState(false)
   const [citizens, setCitizens] = useState<UserProfile[]>([])
   const [campaign, setCampaign] = useState<CampaignDoc | null>(null)
   const [calls, setCalls] = useState<CallDoc[]>([])
-  const [selectedHazard, setSelectedHazard] = useState<HazardMode>('flood')
+  const [selectedHazard, setSelectedHazard] = useState<HazardMode>('custom')
   const [customReason, setCustomReason] = useState('')
   const [radiusKm, setRadiusKm] = useState<number>(3)
   const [targetLat, setTargetLat] = useState<number>(profile.lat)
   const [targetLon, setTargetLon] = useState<number>(profile.lon)
   const [targetLabel, setTargetLabel] = useState<string>(profile.cityDisplay)
-  const [queueTab, setQueueTab] = useState<'action' | 'calling' | 'safe' | 'all'>('all')
   const [launching, setLaunching] = useState(false)
   const [seeding, setSeeding] = useState(false)
+  const [leftOpen, setLeftOpen] = useState(true)
+  const [rightOpen, setRightOpen] = useState(true)
   const [feedback, setFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(null)
 
-  // Quick area search bar on Authority map
+  // Quick area search bar inside left sidebar above hazards
   const [areaQuery, setAreaQuery] = useState('')
   const [areaResults, setAreaResults] = useState<Array<{ name: string; short_name: string; lat: number; lon: number }>>([])
   const [searchingArea, setSearchingArea] = useState(false)
-  const [areaError, setAreaError] = useState<string | null>(null)
 
   const fetchHazards = async () => {
     setLoadingHz(true)
@@ -126,16 +123,22 @@ export function CommandCenter({ profile }: { profile: UserProfile }) {
   }, [calls])
 
   const visibleCalls = useMemo(() => calls.filter((c) => c.status !== 'skipped_out_of_zone'), [calls])
-  const filteredCalls = useMemo(() => {
-    if (queueTab === 'action') return visibleCalls.filter((c) => c.status === 'help' || c.status === 'no_answer')
-    if (queueTab === 'calling') return visibleCalls.filter((c) => c.status === 'calling')
-    if (queueTab === 'safe') return visibleCalls.filter((c) => c.status === 'safe')
-    return visibleCalls
-  }, [visibleCalls, queueTab])
+
+  // Right sidebar shows CITIZEN SOS alerts immediately + danger/unanswered callers during an active campaign
+  const liveSosCitizens = useMemo(() => citizens.filter((c) => Boolean(c.sosActive)), [citizens])
+
+  const dangerCalls = useMemo(
+    () =>
+      campaign
+        ? visibleCalls.filter((c) => c.status === 'help' || c.status === 'no_answer')
+        : [],
+    [campaign, visibleCalls]
+  )
+
+  const totalQueueCount = liveSosCitizens.length + dangerCalls.length
 
   const hasDemoResidents = useMemo(() => citizens.some((c) => c.isDemo), [citizens])
   const weatherAdvisory = Boolean(hazards && hazards.overall_score >= hazards.auto_trigger_threshold)
-  const riskPct = hazards ? Math.min(100, Math.round((hazards.overall_score / hazards.auto_trigger_threshold) * 100)) : 0
   const sliderPct = ((radiusKm - 0.5) / (25 - 0.5)) * 100
   const cityShort = profile.cityDisplay.split(',')[0].trim()
 
@@ -143,18 +146,13 @@ export function CommandCenter({ profile }: { profile: UserProfile }) {
     const raw = areaQuery.trim()
     if (raw.length < 2) return
     setSearchingArea(true)
-    setAreaError(null)
     try {
-      // Automatically scope query to this city if user didn't type it
       const q = raw.toLowerCase().includes(cityShort.toLowerCase()) ? raw : `${raw}, ${cityShort}`
       const res = await fetch(`/api/geocode?q=${encodeURIComponent(q)}`)
-      if (!res.ok) throw new Error('Search failed')
-      const j = await res.json()
-      const items = j.results || []
-      setAreaResults(items)
-      if (items.length === 0) setAreaError(`No matching area found in ${cityShort}.`)
-    } catch {
-      setAreaError('Could not reach location search.')
+      if (res.ok) {
+        const j = await res.json()
+        setAreaResults(j.results || [])
+      }
     } finally {
       setSearchingArea(false)
     }
@@ -165,7 +163,7 @@ export function CommandCenter({ profile }: { profile: UserProfile }) {
     setFeedback(null)
     try {
       const added = await seedDemoResidentsInCity({ ...profile, lat: targetLat, lon: targetLon })
-      setFeedback({ type: 'ok', text: `Added ${added} sample residents around ${targetLabel}.` })
+      setFeedback({ type: 'ok', text: `Added ${added} sample residents nearby.` })
     } catch (err) {
       setFeedback({ type: 'err', text: err instanceof Error ? err.message : 'Failed to add residents.' })
     } finally {
@@ -175,12 +173,8 @@ export function CommandCenter({ profile }: { profile: UserProfile }) {
 
   const handleClearDemo = async () => {
     setSeeding(true)
-    setFeedback(null)
     try {
-      const removed = await clearDemoResidentsInCity(profile.city)
-      setFeedback({ type: 'ok', text: `Removed ${removed} sample resident(s).` })
-    } catch (err) {
-      setFeedback({ type: 'err', text: err instanceof Error ? err.message : 'Failed to remove residents.' })
+      await clearDemoResidentsInCity(profile.city)
     } finally {
       setSeeding(false)
     }
@@ -189,18 +183,15 @@ export function CommandCenter({ profile }: { profile: UserProfile }) {
   const handleLaunch = async () => {
     setFeedback(null)
     if (citizens.length === 0) {
-      setFeedback({ type: 'err', text: 'No citizens registered in this city yet.' })
+      setFeedback({ type: 'err', text: 'No citizens registered yet. Add sample citizens or sign up a Citizen tab.' })
       return
     }
     if (selectedHazard === 'custom' && !customReason.trim()) {
-      setFeedback({ type: 'err', text: 'Enter a reason before launching a custom alert.' })
+      setFeedback({ type: 'err', text: 'Enter an alert reason for Custom mode (e.g., Gas Leak).' })
       return
     }
     if (inZoneCitizens.length === 0) {
-      setFeedback({
-        type: 'err',
-        text: `0 of ${citizens.length} citizens are inside the ${radiusKm} km circle. Slide wider or move the pin.`,
-      })
+      setFeedback({ type: 'err', text: `0 citizens inside ${radiusKm} km. Expand radius or click closer on map.` })
       return
     }
 
@@ -213,287 +204,158 @@ export function CommandCenter({ profile }: { profile: UserProfile }) {
         radiusKm,
         customReason: customReason.trim(),
       })
-      setQueueTab('all')
-      setFeedback({
-        type: 'ok',
-        text: `Dispatched live calls to ${inZoneCitizens.length} citizen(s) within ${radiusKm} km.`,
-      })
+      setFeedback({ type: 'ok', text: `AI calls initiated to ${inZoneCitizens.length} citizen(s).` })
     } catch (err) {
-      setFeedback({ type: 'err', text: err instanceof Error ? err.message : 'Dispatch failed. Check Firestore rules.' })
+      setFeedback({ type: 'err', text: err instanceof Error ? err.message : 'Dispatch failed.' })
     } finally {
       setLaunching(false)
     }
   }
 
-  const handleSimulate = async (call: CallDoc, scenario: 'trapped' | 'dizzy_heat' | 'safe' | 'no_answer') => {
-    const score = campaign?.hazardScore ?? 50
-    if (scenario === 'no_answer') {
-      await markCallOutcome(call.campaignId, call, 'no_answer', 'Unanswered after 30s — escalated for welfare check.', score)
-      return
-    }
-    const phrases: Record<string, Record<string, string>> = {
-      trapped: {
-        en: 'Water is rising inside the ground floor, 3 of us are trapped and my mother uses a wheelchair!',
-        es: '¡El agua está entrando en la planta baja, somos 3 personas atrapadas y mi madre usa silla de ruedas!',
-        hi: 'नीचे की मंजिल में पानी भर रहा है, हम 3 लोग फंसे हैं और मेरी माँ व्हीलचेयर पर हैं!',
-      },
-      dizzy_heat: {
-        en: 'My air conditioning stopped working, I feel dizzy, and I ran out of drinking water.',
-        es: 'Mi aire acondicionado dejó de funcionar, estoy mareado y se me acabó el agua.',
-        hi: 'एसी बंद हो गया है, मुझे बहुत चक्कर आ रहे हैं और पानी खत्म हो गया है।',
-      },
-      safe: {
-        en: 'We are safe on the upper floor with power, food, and drinking water.',
-        es: 'Estamos a salvo en el piso superior con luz, comida y agua potable.',
-        hi: 'हम ऊपर की मंजिल पर पूरी तरह सुरक्षित हैं और हमारे पास पानी व बिजली है।',
-      },
-    }
-    const text = phrases[scenario][call.language] || phrases[scenario].en
-    const res = await fetch('/api/ai/turn', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        hazard: call.hazard,
-        language: call.language,
-        history: call.history.map((m) => ({ role: m.role, text: m.text })),
-        transcript: text,
-        resident_name: call.name,
-        tags: call.tags,
-        address_note: call.addressNote,
-        hazard_score: score,
-        custom_reason: call.customReason || '',
-      }),
-    })
-    if (res.ok) {
-      const json = await res.json()
-      const now = new Date().toISOString()
-      const nextStatus: 'calling' | 'help' | 'safe' =
-        json.status === 'safe' ? 'safe' : json.status === 'help' ? 'help' : 'calling'
-      await updateCallAfterTurn(call.campaignId, call.citizenUid, {
-        history: [
-          ...call.history,
-          { role: 'user', text, timestamp: now },
-          { role: 'ai', text: json.ai?.reply || 'Logged.', timestamp: now },
-        ],
-        englishTranslation: json.ai?.english_translation || text,
-        triage: json.ai?.triage,
-        status: nextStatus,
-        aiProvider: json.ai?.provider || 'fallback',
-        aiModel: json.ai?.model || 'deterministic-local-rules',
-        priorityScore: json.priority_score ?? 50,
-      })
-    }
-  }
-
-  const navItems = [
-    { id: 'map', label: 'Live Map & Dispatch', icon: <MapIcon className="h-4 w-4" /> },
-    {
-      id: 'queue',
-      label: 'Response Queue',
-      icon: <PhoneIncoming className="h-4 w-4" />,
-      badge: counts.help + counts.no_answer,
-      badgeTone: 'danger' as const,
-    },
-    {
-      id: 'residents',
-      label: 'Citizens Directory',
-      icon: <Users className="h-4 w-4" />,
-      badge: citizens.length,
-      badgeTone: 'neutral' as const,
-    },
-  ]
-
-  const pageMeta: Record<string, { title: string; subtitle: string }> = {
-    map: {
-      title: 'Live Map & Dispatch',
-      subtitle: `${citizens.length} citizen location(s) synced live in ${cityShort}`,
-    },
-    queue: {
-      title: 'Response Queue',
-      subtitle: campaign ? `Active ${HAZARD_META[campaign.hazard]?.short || campaign.hazard} dispatch` : 'No active dispatch',
-    },
-    residents: {
-      title: 'Citizens Directory',
-      subtitle: `Registered residents synced in real time with ${cityShort} authority`,
-    },
+  const handleMarkSafe = async (call: CallDoc) => {
+    await markCallOutcome(
+      call.campaignId,
+      call,
+      'safe',
+      'Marked safe by command dispatcher.',
+      campaign?.hazardScore ?? 60
+    )
   }
 
   return (
-    <AppShell
-      roleLabel="Command Center"
-      userName={profile.name}
-      userSubtitle={profile.agencyName || 'Verified Authority'}
-      cityLabel={profile.cityDisplay}
-      items={navItems}
-      activeId={nav}
-      onSelect={(id) => setNav(id as 'map' | 'queue' | 'residents')}
-      onSignOut={() => signOut(getFirebaseAuth())}
-      headerTitle={pageMeta[nav].title}
-      headerSubtitle={pageMeta[nav].subtitle}
-      headerActions={
-        <>
-          <span className="hidden items-center gap-1.5 rounded-full border border-emerald-200 bg-emerald-50 px-3 py-1 text-xs font-semibold text-emerald-700 sm:inline-flex">
-            <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-emerald-500" />
-            Live sync
-          </span>
+    <div className="relative flex h-screen w-screen flex-col overflow-hidden bg-slate-100">
+      {/* FULL-SPREAD OPENSTREETMAP FILLING 100% OF VIEWPORT */}
+      <div className="absolute inset-0 z-0">
+        <LeafletZoneMap
+          centerLat={targetLat}
+          centerLon={targetLon}
+          cityDisplay={targetLabel}
+          radiusKm={radiusKm}
+          citizens={citizens}
+          calls={visibleCalls}
+          onCenterChange={(lat, lon) => {
+            setTargetLat(lat)
+            setTargetLon(lon)
+            setTargetLabel(`Pinned (${lat.toFixed(4)}, ${lon.toFixed(4)})`)
+          }}
+          fullBleed
+          radarRings
+        />
+      </div>
+
+      {/* PANEL 1: TOP FROSTED GLASS BAR */}
+      <header className="glass-panel relative z-30 mx-3 mt-3 flex h-14 shrink-0 items-center justify-between gap-3 rounded-2xl px-4">
+        <div className="flex min-w-0 items-center gap-3">
+          <div className="flex items-center gap-2">
+            <span className="grid h-8 w-8 shrink-0 place-items-center rounded-lg bg-[#dc2626] text-white shadow-sm shadow-red-600/30">
+              <Activity className="h-4.5 w-4.5" />
+            </span>
+            <span className="text-lg font-extrabold tracking-tight text-slate-900">
+              Lifeline<span className="text-[#dc2626]">X</span>
+            </span>
+          </div>
+          <span className="hidden h-5 w-px bg-slate-300/70 md:block" />
+          <div className="hidden min-w-0 items-center gap-2.5 md:flex">
+            <span className="truncate font-mono text-[11px] font-semibold uppercase tracking-wider text-slate-700">
+              Command Center // {cityShort}
+            </span>
+            <span className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-emerald-300/80 bg-emerald-50/90 px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-wider text-emerald-700">
+              <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-emerald-500" />
+              System Online
+            </span>
+          </div>
+        </div>
+
+        <div className="flex shrink-0 items-center gap-2">
           <button
             type="button"
-            onClick={fetchHazards}
-            className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
+            disabled={seeding}
+            onClick={handleSeedDemo}
+            className="hidden cursor-pointer items-center gap-1.5 rounded-xl border border-slate-200/90 bg-white/80 px-3 py-1.5 text-xs font-semibold text-slate-700 backdrop-blur-sm transition hover:bg-white sm:inline-flex"
+            title="Add 4 demo citizens nearby"
           >
-            <RefreshCw className={`h-3.5 w-3.5 ${loadingHz ? 'animate-spin' : ''}`} /> Refresh
+            <UserPlus className="h-3.5 w-3.5" /> Add Demo
           </button>
-        </>
-      }
-      sidebarFooter={
-        campaign ? (
-          <div className="rounded-xl border border-red-200 bg-red-50 p-3">
-            <div className="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-red-700">
-              <Radio className="h-3.5 w-3.5 animate-pulse" /> Dispatch Active
-            </div>
-            <p className="mt-1 text-xs font-medium text-red-900">
-              {HAZARD_META[campaign.hazard]?.short} · {campaign.radiusKm} km
-            </p>
+          {hasDemoResidents && (
             <button
               type="button"
-              onClick={() => endCampaign(campaign.id)}
-              className="mt-2 w-full cursor-pointer rounded-lg bg-white py-1.5 text-[11px] font-semibold text-red-700 ring-1 ring-red-200 hover:bg-red-100"
+              onClick={handleClearDemo}
+              className="grid h-8 w-8 cursor-pointer place-items-center rounded-xl border border-slate-200/90 bg-white/80 text-slate-500 hover:bg-white hover:text-red-600"
+              title="Clear demo citizens"
             >
-              End dispatch
+              <Trash2 className="h-3.5 w-3.5" />
             </button>
-          </div>
-        ) : null
-      }
-    >
-      {/* TAB 1: LIVE MAP & DISPATCH */}
-      {nav === 'map' && (
-        <div className="space-y-5">
-          {/* Open-Meteo Advisory Alert (Strictly advisory) */}
-          {weatherAdvisory && hazards && (
-            <div className="flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-amber-300 bg-amber-50 px-5 py-4">
-              <div className="flex items-start gap-3">
-                <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0 text-amber-600" />
-                <div>
-                  <p className="text-sm font-bold text-amber-950">
-                    Open-Meteo Advisory: {HAZARD_META[hazards.dominant_hazard].label} ({hazards.overall_score}/100)
-                  </p>
-                  <p className="text-xs text-amber-900/80">
-                    Threshold reached. No calls placed automatically — review conditions before dispatching.
-                  </p>
-                </div>
+          )}
+          <button
+            type="button"
+            onClick={() => {
+              setTargetLat(profile.lat)
+              setTargetLon(profile.lon)
+              setTargetLabel(profile.cityDisplay)
+              fetchHazards()
+            }}
+            className="grid h-8 w-8 cursor-pointer place-items-center rounded-xl border border-slate-200/90 bg-white/80 text-slate-600 hover:bg-white"
+            title="Reset center & refresh"
+          >
+            <RefreshCw className={`h-3.5 w-3.5 ${loadingHz ? 'animate-spin' : ''}`} />
+          </button>
+          <button
+            type="button"
+            onClick={() => signOut(getFirebaseAuth())}
+            className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-slate-200/90 bg-white/80 px-3 py-1.5 text-xs font-semibold text-slate-700 transition hover:bg-white hover:text-red-600"
+          >
+            <LogOut className="h-3.5 w-3.5" />
+            <span className="hidden sm:inline">Sign out</span>
+          </button>
+        </div>
+      </header>
+
+      {/* FLOATING MIDDLE WORKSPACE: LEFT GLASS + OPEN CENTER MAP + RIGHT GLASS */}
+      <div className="pointer-events-none relative z-20 flex min-h-0 flex-1 items-stretch justify-between gap-3 p-3">
+        {/* PANEL 2: LEFT FLOATING GLASS SIDEBAR (COLLAPSIBLE + VISIBLE SCROLLBAR) */}
+        {leftOpen ? (
+          <aside className="glass-panel custom-scroll pointer-events-auto flex w-[305px] shrink-0 flex-col rounded-2xl p-4 transition-all">
+            <div className="mb-3 flex items-center justify-between border-b border-slate-200/80 pb-2.5">
+              <h2 className="text-[11px] font-extrabold uppercase tracking-[0.12em] text-slate-900">
+                Hazard Response Controls
+              </h2>
+              <button
+                type="button"
+                onClick={() => setLeftOpen(false)}
+                className="grid h-6 w-6 cursor-pointer place-items-center rounded-md border border-slate-200 bg-white text-slate-500 transition hover:bg-slate-100 hover:text-slate-900"
+                title="Collapse controls"
+              >
+                <ChevronLeft className="h-3.5 w-3.5" />
+              </button>
+            </div>
+
+          {/* Search Bar above Hazard Types */}
+          <div className="relative mb-4 space-y-1.5">
+            <label className="text-[10px] font-bold uppercase tracking-wider text-slate-600">Search Area</label>
+            <div className="flex items-center gap-1.5">
+              <div className="relative flex-1">
+                <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
+                <input
+                  value={areaQuery}
+                  onChange={(e) => setAreaQuery(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') searchCityArea()
+                  }}
+                  placeholder={`Area in ${cityShort}…`}
+                  className="w-full rounded-xl border border-slate-200/90 bg-white/85 py-2 pl-8 pr-2.5 text-xs text-slate-900 placeholder:text-slate-400 focus:border-slate-500 focus:bg-white focus:outline-none"
+                />
               </div>
               <button
                 type="button"
-                onClick={() => setSelectedHazard(hazards.dominant_hazard)}
-                className="cursor-pointer rounded-lg bg-amber-600 px-4 py-2 text-xs font-semibold text-white hover:bg-amber-700"
+                onClick={searchCityArea}
+                disabled={searchingArea}
+                className="cursor-pointer rounded-xl bg-slate-900 px-3 py-2 text-xs font-semibold text-white hover:bg-slate-800 disabled:opacity-50"
               >
-                Select {HAZARD_META[hazards.dominant_hazard].short}
+                {searchingArea ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : 'Go'}
               </button>
             </div>
-          )}
-
-          {/* Clean Telemetry Strip */}
-          <section className="grid grid-cols-2 divide-y divide-slate-200 overflow-hidden rounded-xl border border-slate-200 bg-white sm:grid-cols-3 lg:grid-cols-5 lg:divide-x lg:divide-y-0">
-            <div className="col-span-2 p-4 sm:col-span-1">
-              <div className="flex items-center justify-between">
-                <p className="text-xs font-medium text-slate-500">Risk index</p>
-                <span
-                  className={`rounded px-1.5 py-0.5 text-[10px] font-semibold uppercase ${
-                    weatherAdvisory ? 'bg-amber-100 text-amber-800' : 'bg-slate-100 text-slate-600'
-                  }`}
-                >
-                  {hazards?.overall_level || '—'}
-                </span>
-              </div>
-              <div className="mt-1 flex items-baseline gap-1">
-                <span className="text-2xl font-semibold text-slate-900 tabular-nums">{hazards ? hazards.overall_score : '—'}</span>
-                <span className="text-xs text-slate-400">/ {hazards?.auto_trigger_threshold ?? 70}</span>
-              </div>
-              <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-slate-100">
-                <div
-                  className={`h-full rounded-full ${weatherAdvisory ? 'bg-amber-500' : 'bg-blue-600'}`}
-                  style={{ width: `${riskPct}%` }}
-                />
-              </div>
-            </div>
-
-            <div className="p-4">
-              <p className="flex items-center gap-1.5 text-xs font-medium text-slate-500">
-                <Thermometer className="h-3.5 w-3.5 text-slate-400" /> Temperature
-              </p>
-              <p className="mt-1 text-2xl font-semibold text-slate-900 tabular-nums">{hazards ? `${hazards.weather.temperature_c}°C` : '—'}</p>
-              <p className="text-xs text-slate-400">{hazards ? `Feels ${hazards.weather.apparent_temperature_c}°C` : '—'}</p>
-            </div>
-
-            <div className="p-4">
-              <p className="flex items-center gap-1.5 text-xs font-medium text-slate-500">
-                <CloudRain className="h-3.5 w-3.5 text-slate-400" /> Rain &amp; river
-              </p>
-              <p className="mt-1 text-2xl font-semibold text-slate-900 tabular-nums">{hazards ? `${hazards.weather.precipitation_mm} mm` : '—'}</p>
-              <p className="text-xs text-slate-400">{hazards ? `Flow ${hazards.flood.river_discharge_m3s} m³/s` : '—'}</p>
-            </div>
-
-            <div className="p-4">
-              <p className="flex items-center gap-1.5 text-xs font-medium text-slate-500">
-                <Wind className="h-3.5 w-3.5 text-slate-400" /> Wind gusts
-              </p>
-              <p className="mt-1 text-2xl font-semibold text-slate-900 tabular-nums">{hazards ? `${hazards.weather.wind_gusts_kmh}` : '—'} <span className="text-xs font-normal text-slate-400">km/h</span></p>
-              <p className="text-xs text-slate-400">{hazards ? hazards.weather.condition : '—'}</p>
-            </div>
-
-            <div className="p-4">
-              <p className="flex items-center gap-1.5 text-xs font-medium text-slate-500">
-                <Gauge className="h-3.5 w-3.5 text-slate-400" /> Air quality
-              </p>
-              <p className="mt-1 text-2xl font-semibold text-slate-900 tabular-nums">{hazards ? hazards.air_quality.us_aqi : '—'} <span className="text-xs font-normal text-slate-400">AQI</span></p>
-              <p className="text-xs text-slate-400">{hazards ? `PM2.5 ${hazards.air_quality.pm2_5}` : '—'}</p>
-            </div>
-          </section>
-
-          {/* City Area Quick Search Bar */}
-          <div className="relative flex flex-wrap items-center gap-2">
-            <div className="relative min-w-[260px] flex-1">
-              <Search className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
-              <input
-                value={areaQuery}
-                onChange={(e) => {
-                  setAreaQuery(e.target.value)
-                  if (areaError) setAreaError(null)
-                }}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter') searchCityArea()
-                }}
-                placeholder={`Jump to any street or area in ${cityShort} (e.g., Dharampeth, Sitabuldi, Kharbi)…`}
-                className="w-full rounded-xl border border-slate-200 bg-white py-2.5 pl-10 pr-4 text-sm text-slate-900 shadow-xs placeholder:text-slate-400 focus:border-slate-900 focus:outline-none"
-              />
-            </div>
-            <button
-              type="button"
-              onClick={searchCityArea}
-              disabled={searchingArea}
-              className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg bg-blue-600 px-4 py-2.5 text-sm font-medium text-white hover:bg-blue-700 disabled:opacity-50"
-            >
-              {searchingArea ? <Loader2 className="h-4 w-4 animate-spin" /> : <Search className="h-4 w-4" />}
-              Search
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                setTargetLat(profile.lat)
-                setTargetLon(profile.lon)
-                setTargetLabel(profile.cityDisplay)
-                setAreaQuery('')
-                setAreaResults([])
-              }}
-              className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
-            >
-              <Crosshair className="h-3.5 w-3.5" /> Reset center
-            </button>
-
-            {areaError && <p className="w-full text-xs font-medium text-amber-700">{areaError}</p>}
-
             {areaResults.length > 0 && (
-              <div className="absolute left-0 right-0 top-12 z-40 max-h-60 overflow-y-auto rounded-xl border border-slate-200 bg-white p-1.5 shadow-xl">
+              <div className="absolute left-0 right-0 top-[66px] z-50 max-h-52 overflow-y-auto rounded-xl border border-slate-200 bg-white p-1 shadow-xl">
                 {areaResults.map((r, i) => (
                   <button
                     key={i}
@@ -502,352 +364,429 @@ export function CommandCenter({ profile }: { profile: UserProfile }) {
                       setTargetLat(r.lat)
                       setTargetLon(r.lon)
                       setTargetLabel(r.name)
-                      setAreaQuery(r.name)
+                      setAreaQuery(r.short_name)
                       setAreaResults([])
                     }}
-                    className="flex w-full cursor-pointer items-center justify-between rounded-lg px-3 py-2 text-left text-sm hover:bg-slate-100"
+                    className="flex w-full cursor-pointer items-center justify-between rounded-lg px-2.5 py-2 text-left text-xs hover:bg-slate-100"
                   >
-                    <span className="font-medium text-slate-900">{r.name}</span>
-                    <span className="ml-2 shrink-0 text-xs text-slate-400 tabular-nums">
-                      {r.lat.toFixed(4)}, {r.lon.toFixed(4)}
-                    </span>
+                    <span className="truncate font-medium text-slate-900">{r.name}</span>
                   </button>
                 ))}
               </div>
             )}
           </div>
 
-          {/* Main Split: Live Map + Dispatch Panel */}
-          <div className="grid items-stretch gap-5 lg:grid-cols-12">
-            <div className="lg:col-span-8">
-              <LeafletZoneMap
-                centerLat={targetLat}
-                centerLon={targetLon}
-                cityDisplay={targetLabel}
-                radiusKm={radiusKm}
-                citizens={citizens}
-                calls={visibleCalls}
-                onCenterChange={(lat, lon) => {
-                  setTargetLat(lat)
-                  setTargetLon(lon)
-                  setTargetLabel(`Pinned zone (${lat.toFixed(4)}, ${lon.toFixed(4)})`)
-                }}
-                interactiveHint={`Click anywhere to move zone · Black dots show live citizen GPS locations`}
-                heightClass="h-[460px]"
-              />
-            </div>
-
-            <aside className="flex flex-col justify-between rounded-xl border border-slate-200 bg-white lg:col-span-4">
-              <div className="flex-1 space-y-5 p-5">
-                <div className="border-b border-slate-100 pb-3.5">
-                  <h2 className="text-sm font-semibold text-slate-900">Dispatch safety check-in</h2>
-                  <p className="mt-0.5 text-xs text-slate-500">
-                    Calls citizens inside the dashed perimeter in their saved language.
-                  </p>
-                </div>
-
-                <div>
-                  <label className="mb-2 block text-xs font-medium text-slate-700">Emergency category</label>
-                  <div className="grid grid-cols-2 gap-2">
-                    {LAUNCH_MODES.map((m) => {
-                      const active = selectedHazard === m
-                      return (
-                        <button
-                          key={m}
-                          type="button"
-                          onClick={() => setSelectedHazard(m)}
-                          className={`flex cursor-pointer items-center gap-2 rounded-lg border px-3 py-2 text-left text-xs font-medium transition ${
-                            active
-                              ? 'border-blue-600 bg-blue-50 text-blue-700'
-                              : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
-                          }`}
-                        >
-                          <HazardIcon mode={m} className="h-3.5 w-3.5 shrink-0" />
-                          <span>{HAZARD_META[m].short}</span>
-                        </button>
-                      )
-                    })}
-                  </div>
-                </div>
-
-                <div>
-                  <div className="mb-1.5 flex items-center justify-between">
-                    <label className="text-xs font-semibold text-slate-700">Alert reason</label>
-                    <span className="text-[11px] text-slate-400">{selectedHazard === 'custom' ? 'Required' : 'Optional'}</span>
-                  </div>
-                  <textarea
-                    rows={2}
-                    value={customReason}
-                    onChange={(e) => setCustomReason(e.target.value)}
-                    placeholder={
-                      selectedHazard === 'custom'
-                        ? 'e.g., Gas leak near Sitabuldi Market'
-                        : 'Spoken context for dispatch operator'
-                    }
-                    className="w-full resize-none rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm text-slate-900 placeholder:text-slate-400 focus:border-slate-900 focus:outline-none"
-                  />
-                  {selectedHazard === 'custom' && (
-                    <div className="mt-2 flex flex-wrap gap-1.5">
-                      {CUSTOM_SUGGESTIONS.map((s) => (
-                        <button
-                          key={s}
-                          type="button"
-                          onClick={() => setCustomReason(s)}
-                          className="cursor-pointer rounded-md border border-slate-200 bg-slate-50 px-2 py-0.5 text-[11px] font-medium text-slate-600 hover:bg-slate-100"
-                        >
-                          {s}
-                        </button>
-                      ))}
-                    </div>
-                  )}
-                </div>
-
-                <div>
-                  <div className="mb-2 flex items-center justify-between">
-                    <label className="text-xs font-semibold text-slate-700">Target radius</label>
-                    <span className="rounded-md bg-red-50 px-2 py-0.5 text-xs font-bold text-red-700 tabular-nums">
-                      {radiusKm % 1 === 0 ? `${radiusKm} km` : `${radiusKm.toFixed(1)} km`}
-                    </span>
-                  </div>
-                  <input
-                    type="range"
-                    min={0.5}
-                    max={25}
-                    step={0.5}
-                    value={radiusKm}
-                    onChange={(e) => setRadiusKm(Number(e.target.value))}
-                    className="radius-slider w-full"
-                    style={{
-                      background: `linear-gradient(to right, #dc2626 0%, #dc2626 ${sliderPct}%, #e2e8f0 ${sliderPct}%, #e2e8f0 100%)`,
-                    }}
-                  />
-                  <div className="mt-1 flex justify-between text-[11px] text-slate-400 tabular-nums">
-                    <span>0.5 km</span>
-                    <span>5 km</span>
-                    <span>15 km</span>
-                    <span>25 km</span>
-                  </div>
-                  <p className="mt-2 rounded-lg bg-slate-50 px-3 py-2 text-xs text-slate-600">
-                    <strong className="text-slate-900 tabular-nums">
-                      {inZoneCitizens.length} of {citizens.length}
-                    </strong>{' '}
-                    live citizen(s) inside this zone.
-                  </p>
-                </div>
-              </div>
-
-              <div className="space-y-2.5 border-t border-slate-100 px-5 py-4">
-                {feedback && (
-                  <div
-                    className={`flex items-start gap-2 rounded-lg border px-3 py-2 text-xs font-medium ${
-                      feedback.type === 'ok'
-                        ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
-                        : 'border-red-200 bg-red-50 text-red-700'
-                    }`}
-                  >
-                    {feedback.type === 'ok' ? (
-                      <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0" />
-                    ) : (
-                      <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
-                    )}
-                    <span>{feedback.text}</span>
-                  </div>
-                )}
-
-                <button
-                  type="button"
-                  disabled={launching}
-                  onClick={handleLaunch}
-                  className="flex w-full cursor-pointer items-center justify-center gap-2 rounded-lg bg-red-600 py-2.5 text-sm font-semibold text-white transition hover:bg-red-700 disabled:opacity-50"
-                >
-                  {launching ? <Loader2 className="h-4 w-4 animate-spin" /> : <PhoneCall className="h-4 w-4" />}
-                  Dispatch calls ({inZoneCitizens.length})
-                </button>
-              </div>
-            </aside>
-          </div>
-        </div>
-      )}
-
-      {/* TAB 2: RESPONSE QUEUE */}
-      {nav === 'queue' && (
-        <div className="space-y-5">
-          <div className="grid grid-cols-2 divide-y divide-slate-200 overflow-hidden rounded-xl border border-slate-200 bg-white sm:grid-cols-4 sm:divide-x sm:divide-y-0">
-            <div className="p-5">
-              <p className="text-xs font-medium text-slate-500">Needs assistance</p>
-              <p className="mt-1 text-3xl font-semibold text-red-600 tabular-nums">{counts.help}</p>
-            </div>
-            <div className="p-5">
-              <p className="text-xs font-medium text-slate-500">No answer (30s)</p>
-              <p className="mt-1 text-3xl font-semibold text-amber-600 tabular-nums">{counts.no_answer}</p>
-            </div>
-            <div className="p-5">
-              <p className="text-xs font-medium text-slate-500">Active calls</p>
-              <p className="mt-1 text-3xl font-semibold text-slate-900 tabular-nums">{counts.calling}</p>
-            </div>
-            <div className="p-5">
-              <p className="text-xs font-medium text-slate-500">Confirmed safe</p>
-              <p className="mt-1 text-3xl font-semibold text-emerald-600 tabular-nums">{counts.safe}</p>
-            </div>
-          </div>
-
-          <section className="rounded-2xl border border-slate-200 bg-white p-6 shadow-xs">
-            <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
-              <div className="flex flex-wrap items-center gap-2.5">
-                {campaign ? (
-                  <>
-                    <HazardBadge mode={campaign.hazard} />
-                    {campaign.customReason && <span className="text-xs font-medium text-slate-600">· {campaign.customReason}</span>}
-                    <button
-                      type="button"
-                      onClick={() => endCampaign(campaign.id)}
-                      className="ml-2 inline-flex cursor-pointer items-center gap-1 rounded-lg border border-slate-200 px-2.5 py-1 text-xs font-medium text-slate-600 hover:bg-slate-50"
-                    >
-                      <RotateCcw className="h-3 w-3" /> End dispatch
-                    </button>
-                  </>
-                ) : (
-                  <span className="text-sm font-semibold text-slate-600">No active dispatch campaign</span>
-                )}
-              </div>
-
-              <div className="flex flex-wrap gap-1 rounded-lg bg-slate-100 p-1">
-                {[
-                  { id: 'action', label: `Needs Action (${counts.help + counts.no_answer})` },
-                  { id: 'calling', label: `Active (${counts.calling})` },
-                  { id: 'safe', label: `Safe (${counts.safe})` },
-                  { id: 'all', label: `All (${counts.total})` },
-                ].map((t) => (
+          {/* Hazard Type */}
+          <div className="space-y-2">
+            <label className="text-[10px] font-bold uppercase tracking-wider text-slate-600">Hazard Type</label>
+            <div className="grid grid-cols-2 gap-1.5">
+              {LAUNCH_MODES.map((m) => {
+                const active = selectedHazard === m
+                return (
                   <button
-                    key={t.id}
+                    key={m}
                     type="button"
-                    onClick={() => setQueueTab(t.id as 'action' | 'calling' | 'safe' | 'all')}
-                    className={`cursor-pointer rounded-md px-3 py-1.5 text-xs font-medium transition ${
-                      queueTab === t.id ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-500 hover:text-slate-900'
+                    onClick={() => setSelectedHazard(m)}
+                    className={`flex cursor-pointer items-center gap-1.5 rounded-xl border px-2.5 py-2 text-[11.5px] font-bold transition ${
+                      active
+                        ? 'border-red-300 bg-red-50/90 text-red-700 shadow-xs'
+                        : 'border-slate-200/80 bg-white/75 text-slate-700 hover:bg-white'
                     }`}
                   >
-                    {t.label}
+                    <HazardIcon mode={m} className="h-3.5 w-3.5 shrink-0" />
+                    <span>{HAZARD_META[m].short}</span>
                   </button>
-                ))}
-              </div>
+                )
+              })}
             </div>
 
-            {filteredCalls.length === 0 ? (
-              <div className="rounded-xl border border-dashed border-slate-200 px-6 py-12 text-center text-sm text-slate-500">
-                {visibleCalls.length === 0
-                  ? 'Launch a check-in from Live Map & Dispatch to populate the response queue.'
-                  : 'No calls match this filter.'}
+            <input
+              value={customReason}
+              onChange={(e) => setCustomReason(e.target.value)}
+              placeholder={
+                selectedHazard === 'custom'
+                  ? 'Reason (e.g., Gas Leak / Fire)'
+                  : 'Optional detail for call'
+              }
+              className="w-full rounded-xl border border-slate-200/90 bg-white/85 px-3 py-2 text-xs text-slate-900 placeholder:text-slate-400 focus:border-red-500 focus:bg-white focus:outline-none"
+            />
+          </div>
+
+          {/* Radius Selection */}
+          <div className="mt-4 space-y-2">
+            <div className="flex items-center justify-between">
+              <label className="text-[10px] font-bold uppercase tracking-wider text-slate-600">Radius Selection</label>
+              <span className="font-mono text-xs font-bold text-red-600 tabular-nums">{radiusKm.toFixed(1)} km</span>
+            </div>
+            <div className="grid grid-cols-3 gap-1.5">
+              {PRESET_RADII.map((r) => (
+                <button
+                  key={r}
+                  type="button"
+                  onClick={() => setRadiusKm(r)}
+                  className={`cursor-pointer rounded-xl border py-1.5 font-mono text-xs font-bold transition ${
+                    radiusKm === r
+                      ? 'border-red-400 bg-red-50/90 text-red-700 ring-1 ring-red-400/40'
+                      : 'border-slate-200/80 bg-white/75 text-slate-600 hover:bg-white'
+                  }`}
+                >
+                  {r} km
+                </button>
+              ))}
+            </div>
+            <input
+              type="range"
+              min={0.5}
+              max={25}
+              step={0.5}
+              value={radiusKm}
+              onChange={(e) => setRadiusKm(Number(e.target.value))}
+              className="radius-slider w-full"
+              style={{
+                background: `linear-gradient(to right, #dc2626 0%, #dc2626 ${sliderPct}%, rgba(148,163,184,0.35) ${sliderPct}%, rgba(148,163,184,0.35) 100%)`,
+              }}
+            />
+          </div>
+
+          {/* Target Audience */}
+          <div className="mt-4 rounded-xl border border-slate-200/80 bg-white/65 px-3 py-2.5">
+            <div className="text-[10px] font-bold uppercase tracking-wider text-slate-500">Target Audience</div>
+            <div className="mt-0.5 text-xs text-slate-700">
+              Affected Citizens:{' '}
+              <strong className="font-mono text-sm font-extrabold text-slate-900 tabular-nums">
+                {inZoneCitizens.length}
+              </strong>{' '}
+              <span className="text-[11px] text-slate-500">/ {citizens.length} in city</span>
+            </div>
+          </div>
+
+          {feedback && (
+            <div
+              className={`mt-3 flex items-start gap-1.5 rounded-xl border px-2.5 py-2 text-[11px] font-semibold ${
+                feedback.type === 'ok'
+                  ? 'border-emerald-200 bg-emerald-50/90 text-emerald-800'
+                  : 'border-red-200 bg-red-50/90 text-red-700'
+              }`}
+            >
+              {feedback.type === 'ok' ? (
+                <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+              ) : (
+                <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+              )}
+              <span>{feedback.text}</span>
+            </div>
+          )}
+
+          {/* Larger Primary Crimson Call Button */}
+          <button
+            type="button"
+            disabled={launching}
+            onClick={handleLaunch}
+            className="mt-4 flex w-full shrink-0 cursor-pointer items-center justify-center gap-2.5 rounded-xl bg-gradient-to-r from-[#dc2626] to-[#ef4444] py-4 text-[13px] font-extrabold uppercase tracking-wider text-white shadow-lg shadow-red-600/30 transition hover:from-[#b91c1c] hover:to-[#dc2626] disabled:opacity-50"
+          >
+            {launching ? <Loader2 className="h-5 w-5 animate-spin" /> : <PhoneCall className="h-5 w-5" />}
+            Initiate AI Voice Calls
+          </button>
+
+          {campaign && (
+            <button
+              type="button"
+              onClick={() => endCampaign(campaign.id)}
+              className="mt-2.5 flex w-full shrink-0 cursor-pointer items-center justify-center gap-1.5 rounded-xl border border-slate-200/90 bg-white/80 py-2 text-[11px] font-semibold text-slate-700 hover:bg-white"
+            >
+              <RotateCcw className="h-3 w-3" /> End Active Campaign
+            </button>
+          )}
+
+          {/* Call Metrics Ledger */}
+          <div className="mt-5 border-t border-slate-200/70 pt-3.5">
+            <div className="mb-2 text-[10px] font-extrabold uppercase tracking-wider text-slate-600">Call Metrics</div>
+            <dl className="space-y-1.5 text-xs">
+              <div className="flex items-center justify-between">
+                <dt className="text-slate-600">Total Dialed</dt>
+                <dd className="font-mono font-bold text-slate-900 tabular-nums">{counts.total}</dd>
+              </div>
+              <div className="flex items-center justify-between">
+                <dt className="text-slate-600">In Danger / No Answer</dt>
+                <dd className="font-mono font-bold text-red-600 tabular-nums">{counts.help + counts.no_answer}</dd>
+              </div>
+              <div className="flex items-center justify-between">
+                <dt className="text-slate-600">Safe Verified</dt>
+                <dd className="font-mono font-bold text-emerald-600 tabular-nums">{counts.safe}</dd>
+              </div>
+              <div className="flex items-center justify-between">
+                <dt className="text-slate-600">In Progress</dt>
+                <dd className="font-mono font-bold text-blue-600 tabular-nums">{counts.calling}</dd>
+              </div>
+            </dl>
+          </div>
+        </aside>
+        ) : (
+          <div className="pointer-events-auto flex shrink-0 items-start">
+            <button
+              type="button"
+              onClick={() => setLeftOpen(true)}
+              className="glass-panel inline-flex cursor-pointer items-center gap-1.5 rounded-xl px-3 py-2 text-xs font-bold text-slate-800 transition hover:bg-white"
+              title="Open controls"
+            >
+              Controls <ChevronRight className="h-4 w-4 text-slate-600" />
+            </button>
+          </div>
+        )}
+
+        {/* PANEL 4: CENTER BOTTOM FLOATING GLASS OPEN-METEO BAR */}
+        <div className="hidden min-w-0 flex-1 items-end justify-center self-end px-2 md:flex">
+          <section className="glass-panel pointer-events-auto w-full max-w-[820px] rounded-2xl px-6 py-4">
+            <div className="mb-2.5 flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <span className={`h-2 w-2 rounded-full ${weatherAdvisory ? 'animate-pulse bg-amber-500' : 'bg-emerald-500'}`} />
+                <span className="text-[11px] font-extrabold uppercase tracking-[0.1em] text-slate-800">
+                  Open-Meteo Live Telemetry &amp; Early Warning
+                </span>
+              </div>
+              <span className="font-mono text-[11px] text-slate-500 tabular-nums">
+                {targetLat.toFixed(4)}, {targetLon.toFixed(4)}
+              </span>
+            </div>
+
+            {hazards ? (
+              <div className="grid grid-cols-5 divide-x divide-slate-300/60">
+                <div className="pr-4">
+                  <div className="flex items-center gap-1.5 text-[11px] font-semibold text-slate-600">
+                    <Gauge className="h-3.5 w-3.5 text-slate-500" /> Air Quality
+                  </div>
+                  <div className="mt-0.5 font-mono text-xl font-extrabold text-slate-900 tabular-nums">
+                    {hazards.air_quality.us_aqi} <span className="text-[11px] font-semibold text-slate-500">AQI</span>
+                  </div>
+                  <div className="text-[10.5px] text-slate-600">PM2.5 {hazards.air_quality.pm2_5}</div>
+                </div>
+
+                <div className="px-4">
+                  <div className="flex items-center gap-1.5 text-[11px] font-semibold text-slate-600">
+                    <Thermometer className="h-3.5 w-3.5 text-orange-500" /> Apparent Temp
+                  </div>
+                  <div className="mt-0.5 font-mono text-xl font-extrabold text-slate-900 tabular-nums">
+                    {hazards.weather.apparent_temperature_c}°C
+                  </div>
+                  <div className="truncate text-[10.5px] text-slate-600">{hazards.weather.condition}</div>
+                </div>
+
+                <div className="px-4">
+                  <div className="flex items-center gap-1.5 text-[11px] font-semibold text-slate-600">
+                    <CloudRain className="h-3.5 w-3.5 text-sky-500" /> Rainfall Rate
+                  </div>
+                  <div className="mt-0.5 font-mono text-xl font-extrabold text-slate-900 tabular-nums">
+                    {hazards.weather.precipitation_mm} <span className="text-[11px] font-semibold text-slate-500">mm/h</span>
+                  </div>
+                  <div className="text-[10.5px] text-slate-600">24h: {hazards.weather.next_24h_rain_mm} mm</div>
+                </div>
+
+                <div className="px-4">
+                  <div className="flex items-center gap-1.5 text-[11px] font-semibold text-slate-600">
+                    <Wind className="h-3.5 w-3.5 text-teal-500" /> Risk Index
+                  </div>
+                  <div
+                    className={`mt-0.5 font-mono text-xl font-extrabold tabular-nums ${
+                      weatherAdvisory ? 'text-red-600' : 'text-slate-900'
+                    }`}
+                  >
+                    {hazards.overall_score}%
+                  </div>
+                  <div className="text-[10.5px] font-semibold text-slate-600">{hazards.overall_level}</div>
+                </div>
+
+                <div className="pl-4">
+                  <div className="flex items-center gap-1.5 text-[11px] font-semibold text-slate-600">
+                    <Sparkles className="h-3.5 w-3.5 text-amber-500" /> Trigger Advisory
+                  </div>
+                  <div className={`mt-1 text-sm font-extrabold ${weatherAdvisory ? 'text-amber-700' : 'text-emerald-700'}`}>
+                    {weatherAdvisory ? 'Approval Ready' : 'Standby'}
+                  </div>
+                  <div className="text-[10.5px] text-slate-600">
+                    {weatherAdvisory ? 'Above 70 threshold' : 'Authority-only calls'}
+                  </div>
+                </div>
               </div>
             ) : (
-              <div className="space-y-3">
-                {filteredCalls.map((c) => (
-                  <TriageCard key={c.id} call={c} onSimulate={handleSimulate} />
-                ))}
-              </div>
+              <div className="py-2 text-xs text-slate-600">Loading live Open-Meteo conditions…</div>
             )}
           </section>
         </div>
-      )}
 
-      {/* TAB 3: CITIZENS DIRECTORY */}
-      {nav === 'residents' && (
-        <section className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-xs">
-          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 px-6 py-4">
-            <div>
-              <h2 className="text-sm font-bold text-slate-900">Registered Citizens ({citizens.length})</h2>
-              <p className="text-xs text-slate-500">Updates automatically when a citizen changes their GPS or street pin.</p>
-            </div>
-            <div className="flex items-center gap-2">
-              <button
-                type="button"
-                disabled={seeding}
-                onClick={handleSeedDemo}
-                className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50"
-              >
-                <UserPlus className="h-3.5 w-3.5" /> Add 4 sample citizens
-              </button>
-              {hasDemoResidents && (
+        {/* PANEL 3: RIGHT FLOATING GLASS SIDEBAR (COLLAPSIBLE, DANGER ONLY!) */}
+        {rightOpen ? (
+          <aside className="glass-panel pointer-events-auto hidden w-[325px] shrink-0 flex-col overflow-hidden rounded-2xl md:flex">
+            <div className="flex shrink-0 items-center justify-between border-b border-slate-200/80 px-4 py-3.5">
+              <div className="flex items-center gap-2">
                 <button
                   type="button"
-                  disabled={seeding}
-                  onClick={handleClearDemo}
-                  className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-500 hover:text-red-600"
+                  onClick={() => setRightOpen(false)}
+                  className="grid h-6 w-6 cursor-pointer place-items-center rounded-md border border-slate-200 bg-white text-slate-500 transition hover:bg-slate-100 hover:text-slate-900"
+                  title="Collapse queue"
                 >
-                  <Trash2 className="h-3.5 w-3.5" /> Clear
+                  <ChevronRight className="h-3.5 w-3.5" />
                 </button>
-              )}
+                <AlertTriangle className={`h-4 w-4 ${totalQueueCount > 0 ? 'animate-pulse text-red-600' : 'text-slate-400'}`} />
+                <h2 className="text-[11px] font-extrabold uppercase tracking-[0.1em] text-slate-900">
+                  Rescue Triage Queue
+                </h2>
+              </div>
+              <span
+                className={`rounded-full px-2 py-0.5 font-mono text-[11px] font-bold tabular-nums ${
+                  totalQueueCount > 0 ? 'bg-red-600 text-white' : 'bg-slate-200/80 text-slate-600'
+                }`}
+              >
+                {totalQueueCount}
+              </span>
             </div>
-          </div>
 
-          {citizens.length === 0 ? (
-            <div className="px-6 py-12 text-center text-sm text-slate-500">
-              No citizens registered in {cityShort} yet.
-            </div>
-          ) : (
-            <div className="overflow-x-auto">
-              <table className="w-full text-left text-sm">
-                <thead className="border-b border-slate-100 bg-slate-50 text-xs font-semibold text-slate-500">
-                  <tr>
-                    <th className="px-6 py-3">Citizen</th>
-                    <th className="px-4 py-3">Live Street / Area</th>
-                    <th className="px-4 py-3">Distance</th>
-                    <th className="px-4 py-3">Language</th>
-                    <th className="px-4 py-3">Optional Priority</th>
-                    <th className="px-6 py-3 text-right">Map</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100">
-                  {citizens.map((c) => {
-                    const dist = haversineKm(targetLat, targetLon, c.lat, c.lon)
-                    const inZone = dist <= radiusKm
-                    return (
-                      <tr key={c.uid} className="hover:bg-slate-50/70">
-                        <td className="px-6 py-3.5">
-                          <div className="font-semibold text-slate-900">{c.name}</div>
-                          <div className="text-xs text-slate-400">{c.phone || c.email}</div>
-                        </td>
-                        <td className="px-4 py-3.5">
-                          <div className="font-medium text-slate-800">{c.cityDisplay}</div>
-                          <div className="text-[11px] text-slate-400 tabular-nums">
-                            {c.lat.toFixed(5)}, {c.lon.toFixed(5)}
-                          </div>
-                        </td>
-                        <td className="whitespace-nowrap px-4 py-3.5">
-                          <span
-                            className={`inline-flex rounded-md px-2 py-0.5 text-xs font-semibold tabular-nums ${
-                              inZone ? 'bg-red-50 text-red-700' : 'bg-slate-100 text-slate-600'
-                            }`}
-                          >
-                            {dist.toFixed(2)} km {inZone ? '· In zone' : ''}
-                          </span>
-                        </td>
-                        <td className="px-4 py-3.5 text-xs font-semibold uppercase text-slate-600">{c.language}</td>
-                        <td className="px-4 py-3.5 text-xs text-slate-500">
-                          {c.tags?.length ? c.tags.join(', ').replace(/_/g, ' ') : '—'}
-                        </td>
-                        <td className="px-6 py-3.5 text-right">
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setTargetLat(c.lat)
-                              setTargetLon(c.lon)
-                              setTargetLabel(c.cityDisplay)
-                              setNav('map')
-                            }}
-                            className="cursor-pointer rounded-lg border border-slate-200 px-3 py-1 text-xs font-semibold text-slate-700 hover:bg-slate-100"
-                          >
-                            Focus
-                          </button>
-                        </td>
-                      </tr>
-                    )
-                  })}
-                </tbody>
-              </table>
-            </div>
-          )}
-        </section>
-      )}
-    </AppShell>
+          <div className="custom-scroll flex-1 space-y-3 p-4">
+            {/* Live Citizen-Triggered SOS Cards */}
+            {liveSosCitizens.map((c) => (
+              <div
+                key={`sos_${c.uid}`}
+                className="rounded-xl border-2 border-red-400 bg-red-50 p-4 shadow-md"
+              >
+                <div className="flex items-start justify-between gap-2">
+                  <div className="flex items-center gap-1.5">
+                    <AlertTriangle className="h-4 w-4 shrink-0 animate-pulse text-red-600" />
+                    <h4 className="text-sm font-extrabold text-red-950">{c.name}</h4>
+                  </div>
+                  <span className="rounded-md bg-red-600 px-2 py-0.5 text-[9.5px] font-extrabold uppercase text-white">
+                    Citizen SOS
+                  </span>
+                </div>
+                <div className="mt-1.5 flex items-center gap-1 text-xs font-medium text-red-900/80">
+                  <MapPin className="h-3 w-3 shrink-0" />
+                  <span className="truncate">{c.cityDisplay}</span>
+                </div>
+                {c.sosNote && (
+                  <p className="mt-2 rounded-lg bg-white px-3 py-2 text-xs italic text-slate-800 ring-1 ring-red-200">
+                    &ldquo;{c.sosNote}&rdquo;
+                  </p>
+                )}
+                <div className="mt-3 flex gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setTargetLat(c.lat)
+                      setTargetLon(c.lon)
+                      setTargetLabel(c.cityDisplay)
+                    }}
+                    className="flex-1 cursor-pointer rounded-lg bg-red-600 py-2 text-xs font-bold text-white hover:bg-red-700"
+                  >
+                    Locate Pin
+                  </button>
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      try {
+                        const { updateUserProfile } = await import('@/lib/db')
+                        await updateUserProfile(c.uid, { sosActive: false, sosNote: '', sosAt: '' })
+                      } catch {
+                        // ignore if rules not republished yet
+                      }
+                    }}
+                    className="cursor-pointer rounded-lg border border-red-200 bg-white px-3 py-2 text-xs font-semibold text-red-700 hover:bg-red-50"
+                  >
+                    Resolve
+                  </button>
+                </div>
+              </div>
+            ))}
+
+            {totalQueueCount === 0 ? (
+              <div className="flex h-full flex-col items-center justify-center rounded-xl border border-dashed border-slate-300/80 bg-white/40 px-5 py-12 text-center">
+                <span className="mb-3 grid h-11 w-11 place-items-center rounded-full bg-white/80 text-emerald-600 shadow-xs">
+                  <ShieldCheck className="h-5 w-5" />
+                </span>
+                <p className="text-xs font-bold text-slate-800">
+                  {campaign ? 'No citizens in danger' : 'Queue Standing By'}
+                </p>
+                <p className="mt-1 text-[11px] leading-relaxed text-slate-500">
+                  {campaign
+                    ? 'Active calls are running. Only callers needing rescue or unanswered after 30s will appear here.'
+                    : 'Initiate AI voice calls to monitor alerts. Only citizens in danger will appear here.'}
+                </p>
+              </div>
+            ) : (
+              dangerCalls.map((call) => (
+                <div
+                  key={call.id}
+                  className="rounded-xl border border-red-200/90 bg-white/85 p-4 shadow-sm backdrop-blur-sm"
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="flex items-center gap-1.5">
+                      <AlertTriangle className="h-4 w-4 shrink-0 text-red-600" />
+                      <h4 className="text-sm font-bold text-slate-900">{call.name}</h4>
+                    </div>
+                    <span className="rounded-md bg-red-100 px-2 py-0.5 text-[9.5px] font-bold uppercase text-red-700">
+                      {call.status === 'no_answer' ? 'No Answer' : 'Emergency'}
+                    </span>
+                  </div>
+
+                  <div className="mt-1.5 flex items-center justify-between text-xs text-slate-600">
+                    <span className="inline-flex items-center gap-1 truncate">
+                      <MapPin className="h-3 w-3 shrink-0 text-slate-400" />
+                      {call.addressNote?.split(',')[0] || cityShort} ({call.distanceKm} km)
+                    </span>
+                    <span className="font-mono text-[10px] font-semibold uppercase text-slate-500">{call.language}</span>
+                  </div>
+
+                  {call.englishTranslation && (
+                    <p className="mt-2 rounded-lg bg-red-50/70 px-3 py-2 text-xs italic text-slate-800 ring-1 ring-red-100">
+                      &ldquo;{call.englishTranslation}&rdquo;
+                    </p>
+                  )}
+
+                  {call.triage?.reasoning && (
+                    <p className="mt-1.5 text-[11px] leading-relaxed text-slate-600">{call.triage.reasoning}</p>
+                  )}
+
+                  <div className="mt-3 flex gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setTargetLat(call.lat)
+                        setTargetLon(call.lon)
+                        setTargetLabel(call.addressNote || call.name)
+                      }}
+                      className="flex-1 cursor-pointer rounded-lg bg-red-600 py-2 text-xs font-bold text-white hover:bg-red-700"
+                    >
+                      Dispatch / Locate
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleMarkSafe(call)}
+                      className="cursor-pointer rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-50"
+                    >
+                      Safe
+                    </button>
+                  </div>
+                </div>
+              ))
+            )}
+          </div>
+        </aside>
+        ) : (
+          <div className="pointer-events-auto hidden shrink-0 items-start md:flex">
+            <button
+              type="button"
+              onClick={() => setRightOpen(true)}
+              className="glass-panel inline-flex cursor-pointer items-center gap-1.5 rounded-xl px-3 py-2 text-xs font-bold text-slate-800 transition hover:bg-white"
+              title="Open rescue queue"
+            >
+              <ChevronLeft className="h-4 w-4 text-slate-600" />
+              Queue
+              {totalQueueCount > 0 && (
+                <span className="rounded-full bg-red-600 px-1.5 py-0.5 font-mono text-[10px] font-bold text-white">
+                  {totalQueueCount}
+                </span>
+              )}
+            </button>
+          </div>
+        )}
+      </div>
+    </div>
   )
 }

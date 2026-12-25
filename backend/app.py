@@ -7,12 +7,17 @@ Only two trusted triggers can launch zone-wide calls:
 """
 
 import base64
+import html
 import json
 import os
+import re
 import time
+import urllib.parse
+import xml.etree.ElementTree as ET
 from datetime import datetime, timezone
 from typing import Dict, List, Any, Optional
 
+import httpx
 from dotenv import load_dotenv
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect, UploadFile, File, Query
 from fastapi.middleware.cors import CORSMiddleware
@@ -476,6 +481,152 @@ async def ai_opening(hazard: str = "flood", language: str = "en", reason: str = 
         "language": language,
         "opening_prompt": get_opening_prompt(hazard, language, custom_reason=reason),
     }
+
+
+HAZARD_INCLUDE_REGEX = re.compile(
+    r"\b("
+    r"flash flood|floods?|flooding|heavy rain|rainfall|waterlog\w*|inundat\w*|river surge|"
+    r"fire breaks out|fire destroys|major fire|massive fire|factory fire|building fire|house fire|"
+    r"forest fire|wildfire|blaze|inferno|cylinder blast|cylinder burst|short circuit|fire tenders?|"
+    r"heatwave|heat wave|heatstroke|heat stroke|extreme heat|sunstroke|orange alert|red alert|"
+    r"yellow alert|imd alert|weather alert|severe weather|"
+    r"storm|thunderstorm|cyclone|hailstorm|lightning strike|gale winds?|"
+    r"gas leak|chemical leak|toxic smoke|aqi|air quality|smog|air pollution|"
+    r"landslide|earthquake|tremors?|building collapse|wall collapse|evacuat\w*|disaster|ndrf|sdrf"
+    r")\b",
+    re.IGNORECASE,
+)
+
+CRIME_EXCLUDE_REGEX = re.compile(
+    r"\b("
+    r"murder|killed|stabbed|shot dead|open(?:ed)? fire|firing|gunman|robbery|robbed|theft|stolen|"
+    r"burglar\w*|rape|sexual|assault|arrest\w*|police book|fir|drug\w*|ganja|cocaine|kidnap\w*|"
+    r"abduct\w*|scam|fraud|cyber|extortion|blackmail|gang|mafia|chain snatch\w*|smuggl\w*|suicide|"
+    r"cricket|ipl|bollywood|movie|actor|actress|election|rally|vote|bjp|congress|politics|viral|"
+    r"pooja|ritual\w*|underwear|leopard|tiger|bonfire|celebrat\w*|stock market|sensex|nifty|"
+    r"share price|exam|admission|court|bail"
+    r")\b",
+    re.IGNORECASE,
+)
+
+
+def _classify_news_category(title: str) -> str:
+    t = title.lower()
+    if re.search(r"\b(floods?|flooding|heavy rain|rainfall|waterlog\w*|river|dam|inundat\w*)\b", t):
+        return "flood"
+    if re.search(r"\b(fire|blaze|inferno|cylinder|short circuit|gas leak|chemical leak|smoke)\b", t):
+        return "fire"
+    if re.search(r"\b(heatwave|heat wave|heatstroke|heat stroke|sunstroke|extreme heat)\b", t):
+        return "heatwave"
+    if re.search(r"\b(storm|cyclone|thunderstorm|lightning|aqi|pollution|smog|air quality|hailstorm)\b", t):
+        return "storm"
+    return "hazard"
+
+
+@app.get("/api/news/hazards")
+async def hazard_news(city: str = Query("Nagpur"), limit: int = Query(18)):
+    """Fetch REAL hazard-only Google News RSS reports for a city (crime & non-hazards filtered out)."""
+    clean_city = re.sub(r"\b(city|urban|district|taluka|tehsil)\b", "", (city or "Nagpur").split(",")[0], flags=re.I).strip() or "Nagpur"
+    q = f'"{clean_city}" (flood OR "heavy rain" OR waterlogging OR fire OR heatwave OR heatstroke OR storm OR "gas leak" OR landslide OR AQI OR cyclone OR "building collapse" OR IMD OR NDRF)'
+    rss_url = f"https://news.google.com/rss/search?q={urllib.parse.quote(q)}&hl=en-IN&gl=IN&ceid=IN:en"
+
+    articles: List[Dict[str, Any]] = []
+    try:
+        async with httpx.AsyncClient(timeout=10.0, follow_redirects=True) as client:
+            resp = await client.get(rss_url, headers={"User-Agent": "LifelineX-Hazard-Monitor/1.0"})
+            resp.raise_for_status()
+        root = ET.fromstring(resp.text)
+        seen_titles = set()
+        for item in root.findall("./channel/item"):
+            raw_title = html.unescape((item.findtext("title") or "").strip())
+            if not raw_title:
+                continue
+            if CRIME_EXCLUDE_REGEX.search(raw_title):
+                continue
+            if not HAZARD_INCLUDE_REGEX.search(raw_title):
+                continue
+
+            source_el = item.find("source")
+            source_name = (source_el.text or "").strip() if source_el is not None else ""
+            title = raw_title
+            if " - " in raw_title:
+                parts = raw_title.rsplit(" - ", 1)
+                title = parts[0].strip()
+                if not source_name:
+                    source_name = parts[1].strip()
+
+            norm = re.sub(r"[^a-z0-9]", "", title.lower())[:55]
+            if norm in seen_titles:
+                continue
+            seen_titles.add(norm)
+
+            articles.append(
+                {
+                    "title": title,
+                    "source": source_name or "Google News",
+                    "link": (item.findtext("link") or "").strip(),
+                    "published": (item.findtext("pubDate") or "").strip(),
+                    "category": _classify_news_category(title),
+                }
+            )
+            if len(articles) >= limit:
+                break
+    except Exception as exc:
+        return {"city": clean_city, "source": "Google News RSS", "error": str(exc), "articles": []}
+
+    return {"city": clean_city, "source": "Google News RSS", "articles": articles}
+
+
+@app.get("/api/places/nearby")
+async def nearby_safe_places(lat: float = Query(...), lon: float = Query(...), radius_m: int = Query(4500)):
+    """Fetch REAL nearby hospitals & fire stations via OpenStreetMap Nominatim bounded search (fast & reliable)."""
+    delta = max(0.03, min(radius_m / 111000.0, 0.08))
+    viewbox = f"{lon - delta},{lat + delta},{lon + delta},{lat - delta}"
+    places: List[Dict[str, Any]] = []
+    seen = set()
+    try:
+        async with httpx.AsyncClient(timeout=10.0) as client:
+            for term, kind in (("hospital", "hospital"), ("fire station", "fire_station"), ("clinic", "clinic")):
+                try:
+                    resp = await client.get(
+                        "https://nominatim.openstreetmap.org/search",
+                        params={
+                            "q": term,
+                            "format": "jsonv2",
+                            "limit": 8,
+                            "bounded": 1,
+                            "viewbox": viewbox,
+                            "addressdetails": 1,
+                        },
+                        headers={"User-Agent": "LifelineX-Safety-Map/1.0"},
+                    )
+                    if resp.status_code != 200:
+                        continue
+                    for el in resp.json() or []:
+                        name = (el.get("name") or (el.get("display_name") or "").split(",")[0]).strip()
+                        if not name or name.lower() in seen:
+                            continue
+                        plat = float(el["lat"])
+                        plon = float(el["lon"])
+                        seen.add(name.lower())
+                        dist = haversine_km(lat, lon, plat, plon)
+                        places.append(
+                            {
+                                "name": name,
+                                "type": kind,
+                                "lat": plat,
+                                "lon": plon,
+                                "distance_km": round(dist, 2),
+                            }
+                        )
+                except Exception:
+                    continue
+        places.sort(key=lambda p: p["distance_km"])
+        places = places[:10]
+    except Exception as exc:
+        return {"source": "OpenStreetMap Nominatim", "error": str(exc), "places": []}
+
+    return {"source": "OpenStreetMap Nominatim", "places": places}
 
 
 @app.post("/api/ai/turn")

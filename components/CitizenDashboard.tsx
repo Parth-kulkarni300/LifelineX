@@ -3,35 +3,41 @@
 import { useEffect, useMemo, useState } from 'react'
 import { signOut } from 'firebase/auth'
 import {
+  ArrowRight,
   BellRing,
   CheckCircle2,
   CloudRain,
   Gauge,
   History,
-  Languages,
-  LayoutDashboard,
+  Home,
+  Loader2,
+  LogOut,
   MapPin,
-  Phone,
-  RefreshCw,
+  Menu,
   Save,
+  Settings,
+  ShieldAlert,
   ShieldCheck,
+  Siren,
+  Sun,
   Thermometer,
-  UserCheck,
   Wind,
+  X,
 } from 'lucide-react'
 import { CallDoc, CampaignDoc, LiveHazards, SupportedLang, UserProfile } from '@/lib/types'
 import { HAZARD_META, LANGUAGES } from '@/lib/i18n'
 import { getFirebaseAuth } from '@/lib/firebase'
+import { haversineKm } from '@/lib/geo'
 import {
+  markCallOutcome,
   normalizeCityKey,
   subscribeActiveCampaignForCity,
   subscribeCitizenCall,
   subscribeCitizenCallHistory,
   updateUserProfile,
 } from '@/lib/db'
-import { AppShell } from './AppShell'
 import { CityPicker, SelectedCity } from './CityPicker'
-import { LeafletZoneMap } from './LeafletZoneMap'
+import { CitizenSituationMap } from './CitizenSituationMap'
 import { VoiceCallModal } from './VoiceCallModal'
 
 const OPTIONAL_TAGS = [
@@ -43,7 +49,7 @@ const OPTIONAL_TAGS = [
 function historyStatusMeta(call: CallDoc, activeCampaignId?: string | null): { label: string; cls: string } {
   const isCurrentActive = Boolean(activeCampaignId && call.campaignId === activeCampaignId)
   if (call.status === 'safe') return { label: 'Safe', cls: 'bg-emerald-50 text-emerald-700 border-emerald-200' }
-  if (call.status === 'help') return { label: 'Assistance Requested', cls: 'bg-red-50 text-red-700 border-red-200' }
+  if (call.status === 'help') return { label: 'Emergency', cls: 'bg-red-50 text-red-700 border-red-200' }
   if (call.status === 'no_answer') return { label: 'Unanswered', cls: 'bg-amber-50 text-amber-800 border-amber-200' }
   if (call.status === 'skipped_out_of_zone') return { label: 'Outside Zone', cls: 'bg-slate-100 text-slate-600 border-slate-200' }
   if (isCurrentActive) return { label: 'In Progress', cls: 'bg-blue-50 text-blue-700 border-blue-200' }
@@ -57,15 +63,22 @@ export function CitizenDashboard({
   profile: UserProfile
   onProfileUpdated: (next: UserProfile) => void
 }) {
-  const [nav, setNav] = useState<'overview' | 'history' | 'location'>('overview')
+  const [nav, setNav] = useState<'home' | 'history' | 'settings'>('home')
+  const [mobileOpen, setMobileOpen] = useState(false)
   const [hazards, setHazards] = useState<LiveHazards | null>(null)
-  const [loadingHz, setLoadingHz] = useState(false)
   const [activeCampaign, setActiveCampaign] = useState<CampaignDoc | null>(null)
   const [activeCall, setActiveCall] = useState<CallDoc | null>(null)
   const [history, setHistory] = useState<CallDoc[]>([])
   const [dismissedCallKey, setDismissedCallKey] = useState<string | null>(null)
+  const [safeToast, setSafeToast] = useState(false)
 
-  // Location & Safety tab form state
+  // Emergency SOS confirmation modal
+  const [showSosModal, setShowSosModal] = useState(false)
+  const [sosNote, setSosNote] = useState('')
+  const [sendingSos, setSendingSos] = useState(false)
+  const [sosActive, setSosActive] = useState(Boolean(profile.sosActive))
+
+  // Settings form state
   const [name, setName] = useState(profile.name)
   const [phone, setPhone] = useState(profile.phone || '')
   const [language, setLanguage] = useState<SupportedLang>(profile.language || 'en')
@@ -82,18 +95,18 @@ export function CitizenDashboard({
   const [saving, setSaving] = useState(false)
   const [savedNotice, setSavedNotice] = useState(false)
 
-  const fetchHazards = async (lat: number, lon: number) => {
-    setLoadingHz(true)
-    try {
-      const res = await fetch(`/api/hazards/live?lat=${lat}&lon=${lon}`)
-      if (res.ok) setHazards(await res.json())
-    } finally {
-      setLoadingHz(false)
-    }
-  }
+  const cityShort = (profile.city || profile.cityDisplay.split(',')[0]).replace(/-/g, ' ')
+  const cityTitle = cityShort.replace(/\b\w/g, (ch) => ch.toUpperCase())
 
   useEffect(() => {
-    fetchHazards(profile.lat, profile.lon)
+    setSosActive(Boolean(profile.sosActive))
+  }, [profile.sosActive])
+
+  useEffect(() => {
+    fetch(`/api/hazards/live?lat=${profile.lat}&lon=${profile.lon}`)
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => d && setHazards(d))
+      .catch(() => {})
   }, [profile.lat, profile.lon])
 
   useEffect(() => {
@@ -121,9 +134,51 @@ export function CitizenDashboard({
   )
   const showRealCallModal = Boolean(activeCall && activeCall.status === 'calling' && callKey !== dismissedCallKey)
   const visibleHistory = useMemo(() => history.filter((h) => h.status !== 'skipped_out_of_zone'), [history])
+  const distToHazard = activeCampaign
+    ? haversineKm(profile.lat, profile.lon, activeCampaign.lat, activeCampaign.lon)
+    : null
 
   const toggleTag = (id: string) => {
     setTags((prev) => (prev.includes(id) ? prev.filter((t) => t !== id) : [...prev, id]))
+  }
+
+  const handleConfirmSos = async () => {
+    setSendingSos(true)
+    try {
+      const now = new Date().toISOString()
+      const note = sosNote.trim() || 'Emergency SOS triggered by citizen.'
+      await updateUserProfile(profile.uid, { sosActive: true, sosNote: note, sosAt: now })
+      setSosActive(true)
+      onProfileUpdated({ ...profile, sosActive: true, sosNote: note, sosAt: now, updatedAt: now })
+      setShowSosModal(false)
+      setSosNote('')
+    } finally {
+      setSendingSos(false)
+    }
+  }
+
+  const handleClearSos = async () => {
+    setSendingSos(true)
+    try {
+      const now = new Date().toISOString()
+      await updateUserProfile(profile.uid, { sosActive: false, sosNote: '', sosAt: '' })
+      setSosActive(false)
+      onProfileUpdated({ ...profile, sosActive: false, sosNote: '', sosAt: '', updatedAt: now })
+    } finally {
+      setSendingSos(false)
+    }
+  }
+
+  const handleQuickSafe = async () => {
+    if (sosActive) {
+      await handleClearSos()
+      return
+    }
+    if (activeCampaign && activeCall && activeCall.status === 'calling') {
+      await markCallOutcome(activeCampaign.id, activeCall, 'safe', 'Checked in as safe from Home banner.', activeCampaign.hazardScore)
+    }
+    setSafeToast(true)
+    setTimeout(() => setSafeToast(false), 2600)
   }
 
   const handleSave = async () => {
@@ -146,401 +201,635 @@ export function CitizenDashboard({
       await updateUserProfile(profile.uid, patch)
       onProfileUpdated({ ...profile, ...patch, updatedAt: new Date().toISOString() })
       setSavedNotice(true)
-      setTimeout(() => setSavedNotice(false), 2600)
+      setTimeout(() => setSavedNotice(false), 2500)
     } finally {
       setSaving(false)
     }
   }
 
-  const firstName = (profile.name || 'Resident').split(' ')[0]
-  const langLabel = LANGUAGES.find((l) => l.code === profile.language)?.label || 'English'
+  const aqi = hazards?.air_quality.us_aqi ?? 0
+  const aqiTextCls = aqi <= 50 ? 'text-emerald-600' : aqi <= 100 ? 'text-amber-600' : 'text-[#d97706]'
+  const aqiBarCls = aqi <= 50 ? 'from-emerald-400 to-emerald-500' : aqi <= 100 ? 'from-amber-400 to-amber-500' : 'from-amber-400 to-orange-500'
+  const aqiPct = Math.min(100, Math.max(12, Math.round((aqi / 250) * 100)))
+  const aqiLabel = aqi <= 50 ? 'Good' : aqi <= 100 ? 'Moderate' : aqi <= 150 ? 'Sensitive' : 'Poor'
+
+  const tempVal = hazards?.weather.temperature_c ?? 0
+  const tempPct = Math.min(100, Math.max(14, Math.round((tempVal / 46) * 100)))
+  const rainVal = hazards?.weather.precipitation_mm ?? 0
+  const rainPct = Math.min(100, Math.max(10, Math.round((rainVal / 15) * 100)))
+  const windVal = hazards?.weather.wind_gusts_kmh ?? 0
+  const windPct = Math.min(100, Math.max(14, Math.round((windVal / 65) * 100)))
+
+  const dynamicTip = !hazards
+    ? `Syncing live weather telemetry for ${cityTitle}…`
+    : hazards.weather.precipitation_mm >= 2
+    ? `Active rainfall detected nearby. Avoid low-lying roads and keep your phone charged.`
+    : hazards.weather.apparent_temperature_c >= 38
+    ? `High heat conditions right now. Drink plenty of water and limit midday sun exposure.`
+    : hazards.air_quality.us_aqi >= 150
+    ? `Air quality is currently poor (${hazards.air_quality.us_aqi} AQI). Consider wearing a mask outdoors and keeping windows closed.`
+    : hazards.air_quality.us_aqi >= 100
+    ? `Air is moderately dusty (${hazards.air_quality.us_aqi} AQI). Sensitive residents should take extra care outdoors.`
+    : `Conditions look steady around ${cityTitle}. If an emergency occurs, LifelineX will ring you automatically.`
 
   const navItems = [
-    { id: 'overview', label: 'Overview', icon: <LayoutDashboard className="h-4 w-4" /> },
-    {
-      id: 'history',
-      label: 'Alert History',
-      icon: <History className="h-4 w-4" />,
-      badge: visibleHistory.length,
-      badgeTone: 'neutral' as const,
-    },
-    { id: 'location', label: 'Location & Safety', icon: <MapPin className="h-4 w-4" /> },
+    { id: 'home' as const, label: 'Home', icon: <Home className="h-4 w-4" /> },
+    { id: 'history' as const, label: 'Alert History', icon: <History className="h-4 w-4" /> },
+    { id: 'settings' as const, label: 'Settings', icon: <Settings className="h-4 w-4" /> },
   ]
 
-  const headerMeta: Record<string, { title: string; subtitle: string }> = {
-    overview: { title: `Safety Overview`, subtitle: `Live monitoring for ${firstName} · ${profile.cityDisplay}` },
-    history: { title: 'Alert & Call History', subtitle: 'Records of emergency verification calls sent to you' },
-    location: { title: 'Location & Safety', subtitle: 'Changes sync immediately to your city authority map' },
-  }
-
-  return (
-    <AppShell
-      roleLabel="Citizen Safety"
-      userName={profile.name}
-      userSubtitle={profile.phone || profile.email}
-      cityLabel={profile.cityDisplay}
-      items={navItems}
-      activeId={nav}
-      onSelect={(id) => setNav(id as 'overview' | 'history' | 'location')}
-      onSignOut={() => signOut(getFirebaseAuth())}
-      headerTitle={headerMeta[nav].title}
-      headerSubtitle={headerMeta[nav].subtitle}
-      headerActions={
-        <>
+  const renderSidebar = () => (
+    <div className="flex h-full flex-col bg-white">
+      {/* Brand with crisp red-outlined shield */}
+      <div className="px-5 pb-4 pt-5">
+        <div className="flex items-center justify-between">
+          <div className="flex items-center gap-2.5">
+            <span className="grid h-9 w-9 shrink-0 place-items-center rounded-xl border border-rose-200 bg-rose-50/70 text-[#dc2626]">
+              <ShieldAlert className="h-5 w-5" />
+            </span>
+            <div className="leading-tight">
+              <div className="text-[16px] font-bold tracking-tight text-slate-900">LifelineX</div>
+              <div className="text-[9.5px] font-semibold uppercase tracking-[0.09em] text-slate-500">
+                Citizen Safety // {cityTitle}
+              </div>
+            </div>
+          </div>
           <button
             type="button"
-            onClick={() => fetchHazards(profile.lat, profile.lon)}
-            className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
+            onClick={() => setMobileOpen(false)}
+            className="grid h-8 w-8 cursor-pointer place-items-center rounded-lg text-slate-500 hover:bg-slate-100 lg:hidden"
           >
-            <RefreshCw className={`h-3.5 w-3.5 ${loadingHz ? 'animate-spin' : ''}`} /> Refresh
+            <X className="h-4 w-4" />
           </button>
-          <a
-            href={`tel:${profile.emergencyNumber || '112'}`}
-            className="inline-flex items-center gap-1.5 rounded-lg bg-red-600 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-red-700"
-          >
-            <Phone className="h-3.5 w-3.5" /> Call {profile.emergencyNumber || '112'}
-          </a>
-        </>
-      }
-      sidebarFooter={
-        <div className="rounded-xl border border-slate-200/80 bg-slate-50 p-3">
-          <div className="flex items-center gap-1.5 text-[11px] font-bold text-slate-700">
-            <ShieldCheck className="h-3.5 w-3.5 text-emerald-600" /> Helpline Ready
-          </div>
-          <p className="mt-0.5 text-[11px] text-slate-500">Official dispatch: {profile.emergencyNumber || '112'}</p>
         </div>
-      }
-    >
-      {/* TAB 1: OVERVIEW */}
-      {nav === 'overview' && (
-        <div className="space-y-5">
-          {/* Status Hero */}
-          {activeCampaign ? (
-            <section className="flex flex-wrap items-center justify-between gap-5 rounded-2xl bg-gradient-to-r from-red-600 to-rose-700 p-6 text-white shadow-md shadow-red-600/15">
-              <div className="flex items-start gap-4">
-                <span className="grid h-12 w-12 shrink-0 place-items-center rounded-xl bg-white/15">
-                  <BellRing className="h-6 w-6" />
-                </span>
-                <div>
-                  <p className="text-xs font-bold uppercase tracking-wider text-red-100">Active Emergency Dispatch</p>
-                  <h2 className="mt-0.5 text-xl font-bold">
-                    {HAZARD_META[activeCampaign.hazard]?.label || 'Emergency Alert'} — {activeCampaign.cityDisplay}
-                  </h2>
-                  {activeCampaign.customReason && (
-                    <p className="mt-1 text-sm font-medium text-white/95">{activeCampaign.customReason}</p>
-                  )}
-                  <p className="mt-1 text-xs text-red-100">
-                    Issued by {activeCampaign.triggeredBy} · Radius {activeCampaign.radiusKm} km
-                  </p>
-                </div>
-              </div>
-              {activeCall && activeCall.status === 'calling' && (
-                <button
-                  type="button"
-                  onClick={() => setDismissedCallKey(null)}
-                  className="cursor-pointer rounded-xl bg-white px-5 py-2.5 text-sm font-bold text-red-700 shadow-sm hover:bg-red-50"
-                >
-                  Answer Call
-                </button>
-              )}
-            </section>
-          ) : (
-            <section className="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-slate-200 border-l-4 border-l-emerald-600 bg-white px-6 py-5">
-              <div className="flex items-center gap-3.5">
-                <CheckCircle2 className="h-6 w-6 shrink-0 text-emerald-600" />
-                <div>
-                  <div className="flex flex-wrap items-center gap-2">
-                    <h2 className="text-base font-semibold text-slate-900">All clear in your zone</h2>
-                    <span className="rounded bg-emerald-50 px-2 py-0.5 text-[11px] font-medium text-emerald-700">
-                      Monitored
+
+        <div className="mt-4">
+          <span
+            className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-semibold ${
+              sosActive || activeCampaign
+                ? 'border-red-200 bg-red-50 text-red-700'
+                : 'border-emerald-200/80 bg-emerald-50 text-emerald-700'
+            }`}
+          >
+            <span className={`h-1.5 w-1.5 rounded-full ${sosActive || activeCampaign ? 'animate-ping bg-red-600' : 'bg-emerald-500'}`} />
+            {sosActive ? 'SOS Alert Active' : activeCampaign ? 'Alert Active' : 'Monitoring Active'}
+          </span>
+        </div>
+      </div>
+
+      {/* Nav items with crisp emerald left accent bar on active */}
+      <nav className="mt-1 flex-1 space-y-1 px-3">
+        {navItems.map((it) => {
+          const active = nav === it.id
+          return (
+            <button
+              key={it.id}
+              type="button"
+              onClick={() => {
+                setNav(it.id)
+                setMobileOpen(false)
+              }}
+              className={`relative flex w-full cursor-pointer items-center gap-2.5 rounded-lg px-3.5 py-2.5 text-left text-[13.5px] transition ${
+                active
+                  ? 'border border-slate-200/80 bg-slate-100/80 font-bold text-slate-900 shadow-[0_1px_2px_rgba(15,23,42,0.03)]'
+                  : 'border border-transparent font-medium text-slate-600 hover:bg-slate-50 hover:text-slate-900'
+              }`}
+            >
+              {active && <span className="absolute bottom-1.5 left-0 top-1.5 w-[3px] rounded-r bg-emerald-600" />}
+              <span className={active ? 'text-slate-900' : 'text-slate-400'}>{it.icon}</span>
+              <span>{it.label}</span>
+            </button>
+          )
+        })}
+      </nav>
+
+      {/* Bottom Emergency SOS Siren Button */}
+      <div className="border-t border-slate-100 p-4">
+        <button
+          type="button"
+          onClick={() => (sosActive ? handleClearSos() : setShowSosModal(true))}
+          className={`flex w-full cursor-pointer items-center justify-center gap-2 rounded-xl py-3 text-xs font-extrabold uppercase tracking-wider text-white shadow-md transition ${
+            sosActive
+              ? 'bg-slate-900 hover:bg-slate-800'
+              : 'bg-gradient-to-r from-[#dc2626] to-[#e11d48] shadow-rose-500/25 hover:from-[#b91c1c] hover:to-[#be123c]'
+          }`}
+        >
+          <Siren className={`h-4 w-4 ${sosActive ? '' : 'animate-pulse'}`} />
+          {sosActive ? 'Cancel SOS' : 'Emergency SOS'}
+        </button>
+        <p className="mt-2.5 text-center text-[10.5px] leading-snug text-slate-400">
+          Emergency Helpline: {profile.emergencyNumber || '112'} · Instant<br />Location Broadcast
+        </p>
+      </div>
+    </div>
+  )
+
+  return (
+    <div className="flex h-screen w-screen overflow-hidden bg-[#f7f9fc]">
+      {/* Left Sidebar */}
+      <aside className="hidden h-full w-[228px] shrink-0 border-r border-slate-200/80 bg-white lg:block">
+        {renderSidebar()}
+      </aside>
+
+      {/* Mobile Drawer */}
+      {mobileOpen && (
+        <div className="fixed inset-0 z-50 flex lg:hidden">
+          <div className="fixed inset-0 bg-slate-900/35" onClick={() => setMobileOpen(false)} />
+          <aside className="relative z-10 h-full w-[228px] border-r border-slate-200 bg-white shadow-xl">
+            {renderSidebar()}
+          </aside>
+        </div>
+      )}
+
+      {/* Main Column */}
+      <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
+        {/* Clean Slim Top Bar */}
+        <header className="flex h-14 shrink-0 items-center justify-between gap-3 border-b border-slate-200/80 bg-white px-5">
+          <div className="flex min-w-0 items-center gap-2.5">
+            <button
+              type="button"
+              onClick={() => setMobileOpen(true)}
+              className="grid h-8 w-8 cursor-pointer place-items-center rounded-lg border border-slate-200 text-slate-600 lg:hidden"
+            >
+              <Menu className="h-4 w-4" />
+            </button>
+            <MapPin className="h-4 w-4 shrink-0 text-slate-500" />
+            <div className="truncate leading-tight">
+              <div className="text-[13px] font-bold text-slate-900">{profile.cityDisplay}</div>
+              <div className="text-[10.5px] font-semibold text-emerald-600">Verified GPS</div>
+            </div>
+          </div>
+
+          <div className="flex shrink-0 items-center gap-2.5">
+            <span className="hidden items-center gap-1.5 rounded-full border border-slate-200 bg-slate-50 px-3 py-1 text-[11px] font-semibold text-slate-600 sm:inline-flex">
+              <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" /> GPS Active
+            </span>
+            <button
+              type="button"
+              onClick={() => signOut(getFirebaseAuth())}
+              className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 hover:text-red-600"
+            >
+              <LogOut className="h-3.5 w-3.5" /> Sign out
+            </button>
+          </div>
+        </header>
+
+        {/* Main Workspace */}
+        <main className="custom-scroll flex-1 p-5">
+          {nav === 'home' && (
+            <div className="flex h-full min-h-[520px] w-full flex-col gap-4">
+              {/* Top Green / Red Status Banner with thick colored top accent bar! */}
+              {sosActive ? (
+                <section className="flex shrink-0 flex-wrap items-center justify-between gap-3 rounded-xl border border-red-200 border-t-[3.5px] border-t-red-600 bg-gradient-to-r from-red-50 via-white to-white px-5 py-4 shadow-[0_6px_20px_rgba(220,38,38,0.08)]">
+                  <div className="flex items-center gap-3.5">
+                    <span className="grid h-10 w-10 shrink-0 place-items-center rounded-full bg-red-100 text-red-600">
+                      <Siren className="h-5 w-5 animate-pulse" />
                     </span>
+                    <div>
+                      <h2 className="text-[15px] font-bold text-slate-900">
+                        Emergency SOS Broadcasted to {cityTitle} Dispatch
+                      </h2>
+                      <p className="text-xs text-slate-600">
+                        {profile.sosNote || 'Your live GPS coordinates are highlighted in red on the authority rescue queue.'}
+                      </p>
+                    </div>
                   </div>
-                  <p className="mt-0.5 text-sm text-slate-500">
-                    Your live pin is synced to your city authority map. You&apos;ll receive a voice call in <strong className="text-slate-800">{langLabel}</strong> if an alert covers your area.
+                  <button
+                    type="button"
+                    onClick={handleClearSos}
+                    disabled={sendingSos}
+                    className="cursor-pointer rounded-lg bg-slate-900 px-4 py-2 text-xs font-semibold text-white hover:bg-slate-800"
+                  >
+                    I&apos;m Safe (Cancel SOS)
+                  </button>
+                </section>
+              ) : activeCampaign ? (
+                <section className="flex shrink-0 flex-wrap items-center justify-between gap-3 rounded-xl border border-red-200 border-t-[3.5px] border-t-red-600 bg-gradient-to-r from-red-50 via-white to-white px-5 py-4 shadow-[0_6px_20px_rgba(220,38,38,0.08)]">
+                  <div className="flex items-center gap-3.5">
+                    <span className="grid h-10 w-10 shrink-0 place-items-center rounded-full bg-red-100 text-red-600">
+                      <BellRing className="h-5 w-5 animate-pulse" />
+                    </span>
+                    <div>
+                      <h2 className="text-[15px] font-bold text-slate-900">
+                        Active {HAZARD_META[activeCampaign.hazard]?.short || 'Emergency'} Alert
+                        {distToHazard !== null ? ` — ${distToHazard.toFixed(1)} km from you` : ''}
+                      </h2>
+                      <p className="text-xs text-slate-600">
+                        {activeCampaign.customReason || `Issued by ${activeCampaign.triggeredBy}.`}
+                      </p>
+                    </div>
+                  </div>
+                  {activeCall && activeCall.status === 'calling' ? (
+                    <button
+                      type="button"
+                      onClick={() => setDismissedCallKey(null)}
+                      className="cursor-pointer rounded-lg bg-[#dc2626] px-4 py-2 text-xs font-bold text-white shadow-sm hover:bg-[#b91c1c]"
+                    >
+                      Answer AI Call
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={handleQuickSafe}
+                      className="cursor-pointer rounded-lg bg-emerald-600 px-4 py-2 text-xs font-bold text-white shadow-sm hover:bg-emerald-700"
+                    >
+                      <CheckCircle2 className="mr-1.5 inline h-3.5 w-3.5" /> Check In as Safe
+                    </button>
+                  )}
+                </section>
+              ) : (
+                <section className="flex shrink-0 flex-wrap items-center justify-between gap-3 rounded-xl border border-emerald-200/80 border-t-[3.5px] border-t-emerald-500 bg-gradient-to-r from-[#effcf5] via-white to-white px-5 py-4 shadow-[0_6px_20px_rgba(16,185,129,0.08)]">
+                  <div className="flex items-center gap-3.5">
+                    <span className="grid h-10 w-10 shrink-0 place-items-center rounded-full bg-emerald-100/90 text-emerald-700">
+                      <ShieldCheck className="h-5 w-5" />
+                    </span>
+                    <div>
+                      <h2 className="text-[15px] font-bold text-slate-900">
+                        Current Area Status: Safe — No Active Emergencies in Your Zone
+                      </h2>
+                      <p className="text-xs text-slate-600">
+                        {cityTitle} &amp; surrounding sectors clear · Live GPS synced · Last checked just now
+                      </p>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={handleQuickSafe}
+                    className="cursor-pointer rounded-lg bg-[#10b981] px-4 py-2 text-xs font-bold text-white shadow-sm shadow-emerald-600/20 transition hover:bg-emerald-600"
+                  >
+                    <CheckCircle2 className="mr-1.5 inline h-3.5 w-3.5" />
+                    {safeToast ? 'Checked In' : 'Check In as Safe'}
+                  </button>
+                </section>
+              )}
+
+              {/* 2-Column Split: FULL-WIDTH MAP + COMPACT RIGHT LOCAL CONDITIONS CARD */}
+              <div className="flex min-h-0 flex-1 flex-col gap-4 lg:flex-row">
+                <div className="min-h-[430px] min-w-0 flex-1">
+                  <CitizenSituationMap
+                    userLat={profile.lat}
+                    userLon={profile.lon}
+                    userAreaLabel={profile.cityDisplay}
+                    campaign={activeCampaign}
+                    sosActive={sosActive}
+                  />
+                </div>
+
+                {/* Right: LOCAL CONDITIONS card matching exact typography, colors, mini bars & warm guidance box */}
+                <aside className="flex w-full shrink-0 flex-col justify-between rounded-xl border border-slate-200 bg-white p-5 shadow-[0_1px_3px_rgba(15,23,42,0.05)] lg:w-[320px]">
+                  <div>
+                    {/* Header */}
+                    <div className="mb-4 flex items-center justify-between border-b border-slate-100 pb-3.5">
+                      <div className="flex items-center gap-2.5">
+                        <Sun className="h-5 w-5 text-slate-700" />
+                        <div className="leading-tight">
+                          <h3 className="text-[12px] font-extrabold uppercase tracking-wider text-slate-900">
+                            Local Conditions
+                          </h3>
+                          <p className="text-[11px] text-slate-500">Live Open-Meteo</p>
+                        </div>
+                      </div>
+                      <span className="inline-flex items-center gap-1 rounded-full border border-slate-200 bg-slate-50 px-2.5 py-1 text-[11px] font-semibold text-slate-700">
+                        <MapPin className="h-3 w-3 text-slate-400" /> {cityTitle}
+                      </span>
+                    </div>
+
+                    {/* 4 Compact Colored Rows with Mini Bars Right Under Values */}
+                    <div className="divide-y divide-slate-100">
+                      {/* Air Quality */}
+                      <div className="flex items-center justify-between gap-3 py-3 first:pt-0">
+                        <div className="flex min-w-0 items-center gap-3">
+                          <span className="grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-amber-50 text-amber-600">
+                            <Gauge className="h-4.5 w-4.5" />
+                          </span>
+                          <div className="min-w-0 leading-tight">
+                            <div className="text-[13px] font-bold text-slate-900">Air Quality</div>
+                            <div className="truncate text-[11px] text-slate-500">
+                              {hazards ? `${aqiLabel} · PM2.5 ${hazards.air_quality.pm2_5}` : 'Syncing…'}
+                            </div>
+                          </div>
+                        </div>
+                        <div className="flex w-[74px] shrink-0 flex-col items-end gap-1">
+                          <span className={`text-[13.5px] font-extrabold tabular-nums ${hazards ? aqiTextCls : 'text-slate-400'}`}>
+                            {hazards ? `${aqi} AQI` : '—'}
+                          </span>
+                          <div className="h-1.5 w-full overflow-hidden rounded-full bg-slate-100">
+                            <div className={`h-full rounded-full bg-gradient-to-r ${aqiBarCls}`} style={{ width: `${aqiPct}%` }} />
+                          </div>
+                        </div>
+                      </div>
+
+                      {/* Temperature */}
+                      <div className="flex items-center justify-between gap-3 py-3">
+                        <div className="flex min-w-0 items-center gap-3">
+                          <span className="grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-orange-50 text-orange-500">
+                            <Thermometer className="h-4.5 w-4.5" />
+                          </span>
+                          <div className="min-w-0 leading-tight">
+                            <div className="text-[13px] font-bold text-slate-900">Temperature</div>
+                            <div className="truncate text-[11px] text-slate-500">
+                              {hazards ? `Feels ${hazards.weather.apparent_temperature_c}°C · ${hazards.weather.humidity_pct}% RH` : 'Syncing…'}
+                            </div>
+                          </div>
+                        </div>
+                        <div className="flex w-[74px] shrink-0 flex-col items-end gap-1">
+                          <span className="text-[13.5px] font-extrabold text-orange-600 tabular-nums">
+                            {hazards ? `${hazards.weather.temperature_c}°C` : '—'}
+                          </span>
+                          <div className="h-1.5 w-full overflow-hidden rounded-full bg-slate-100">
+                            <div className="h-full rounded-full bg-gradient-to-r from-orange-400 to-rose-500" style={{ width: `${tempPct}%` }} />
+                          </div>
+                        </div>
+                      </div>
+
+                      {/* Rainfall & River */}
+                      <div className="flex items-center justify-between gap-3 py-3">
+                        <div className="flex min-w-0 items-center gap-3">
+                          <span className="grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-sky-50 text-sky-600">
+                            <CloudRain className="h-4.5 w-4.5" />
+                          </span>
+                          <div className="min-w-0 leading-tight">
+                            <div className="text-[13px] font-bold text-slate-900">Rainfall &amp; River</div>
+                            <div className="truncate text-[11px] text-slate-500">
+                              {hazards ? `24h: ${hazards.weather.next_24h_rain_mm}mm · ${hazards.flood.river_discharge_m3s} m³/s` : 'Syncing…'}
+                            </div>
+                          </div>
+                        </div>
+                        <div className="flex w-[74px] shrink-0 flex-col items-end gap-1">
+                          <span className="text-[13.5px] font-extrabold text-sky-600 tabular-nums">
+                            {hazards ? `${rainVal} mm` : '—'}
+                          </span>
+                          <div className="h-1.5 w-full overflow-hidden rounded-full bg-slate-100">
+                            <div className="h-full rounded-full bg-sky-400" style={{ width: `${rainPct}%` }} />
+                          </div>
+                        </div>
+                      </div>
+
+                      {/* Wind & Sky */}
+                      <div className="flex items-center justify-between gap-3 py-3 last:pb-0">
+                        <div className="flex min-w-0 items-center gap-3">
+                          <span className="grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-slate-100 text-slate-600">
+                            <Wind className="h-4.5 w-4.5" />
+                          </span>
+                          <div className="min-w-0 leading-tight">
+                            <div className="text-[13px] font-bold text-slate-900">Wind &amp; Sky</div>
+                            <div className="truncate text-[11px] text-slate-500">
+                              {hazards ? hazards.weather.condition : 'Syncing…'}
+                            </div>
+                          </div>
+                        </div>
+                        <div className="flex w-[74px] shrink-0 flex-col items-end gap-1">
+                          <span className="text-[13.5px] font-extrabold text-slate-900 tabular-nums">
+                            {hazards ? `${windVal} km/h` : '—'}
+                          </span>
+                          <div className="h-1.5 w-full overflow-hidden rounded-full bg-slate-100">
+                            <div className="h-full rounded-full bg-slate-500" style={{ width: `${windPct}%` }} />
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Warm Cream Local Guidance Box + Crisp Outlined Button */}
+                  <div className="mt-5 space-y-3">
+                    <div className="rounded-xl border border-amber-200/80 bg-[#fffbeb] p-3.5 text-[11.5px] leading-relaxed text-amber-950/90">
+                      <span className="mb-1 block text-[10px] font-extrabold uppercase tracking-wider text-amber-700">
+                        Local Guidance
+                      </span>
+                      {dynamicTip}
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setNav('settings')}
+                      className="flex w-full cursor-pointer items-center justify-center gap-1.5 rounded-xl border border-slate-200 bg-white py-2.5 text-xs font-bold text-slate-800 transition hover:bg-slate-50"
+                    >
+                      Update Location &amp; Settings <ArrowRight className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                </aside>
+              </div>
+            </div>
+          )}
+
+          {/* TAB 2: ALERT HISTORY */}
+          {nav === 'history' && (
+            <div className="mx-auto max-w-4xl">
+              <section className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-xs">
+                <div className="flex items-center justify-between border-b border-slate-100 px-6 py-4">
+                  <div>
+                    <h2 className="text-sm font-bold text-slate-900">Alert History</h2>
+                    <p className="text-xs text-slate-500">Verification calls received during alerts in {cityTitle}.</p>
+                  </div>
+                  <span className="font-mono text-xs text-slate-500">{visibleHistory.length} total</span>
+                </div>
+                {visibleHistory.length === 0 ? (
+                  <div className="px-6 py-14 text-center text-sm text-slate-500">
+                    No alert check-in calls have been sent to your account yet.
+                  </div>
+                ) : (
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-left text-sm">
+                      <thead className="border-b border-slate-100 bg-slate-50 text-xs font-semibold text-slate-500">
+                        <tr>
+                          <th className="px-6 py-3">Date &amp; Time</th>
+                          <th className="px-4 py-3">Alert</th>
+                          <th className="px-4 py-3">Status</th>
+                          <th className="px-6 py-3">Summary</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100">
+                        {visibleHistory.map((h) => {
+                          const st = historyStatusMeta(h, activeCampaign?.id)
+                          return (
+                            <tr key={`${h.campaignId}_${h.citizenUid}`} className="hover:bg-slate-50/70">
+                              <td className="whitespace-nowrap px-6 py-3.5 font-mono text-xs text-slate-500">
+                                {new Date(h.updatedAt).toLocaleString()}
+                              </td>
+                              <td className="whitespace-nowrap px-4 py-3.5 font-semibold text-slate-900">
+                                {HAZARD_META[h.hazard]?.short || h.hazard}
+                              </td>
+                              <td className="whitespace-nowrap px-4 py-3.5">
+                                <span className={`inline-flex rounded-md border px-2 py-0.5 text-xs font-semibold ${st.cls}`}>
+                                  {st.label}
+                                </span>
+                              </td>
+                              <td className="px-6 py-3.5 text-xs text-slate-600">
+                                {h.englishTranslation
+                                  ? `"${h.englishTranslation}"`
+                                  : h.triage?.reasoning || 'No response recorded'}
+                              </td>
+                            </tr>
+                          )
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </section>
+            </div>
+          )}
+
+          {/* TAB 3: SETTINGS */}
+          {nav === 'settings' && (
+            <div className="mx-auto max-w-3xl space-y-4">
+              <section className="rounded-xl border border-slate-200 bg-white p-6 shadow-xs">
+                <div className="mb-4 border-b border-slate-100 pb-3">
+                  <h2 className="text-sm font-bold text-slate-900">Exact Location &amp; GPS Pin</h2>
+                  <p className="text-xs text-slate-500">
+                    Use GPS, search your street, or click the map. Updates your live dot on the authority dashboard instantly.
                   </p>
                 </div>
+                <CityPicker
+                  value={selectedCity.cityDisplay}
+                  onSelect={setSelectedCity}
+                  showGpsButton
+                  showMapPicker
+                  initialLat={selectedCity.lat}
+                  initialLon={selectedCity.lon}
+                />
+              </section>
+
+              <section className="rounded-xl border border-slate-200 bg-white p-6 shadow-xs">
+                <h2 className="mb-4 text-sm font-bold text-slate-900">Profile &amp; Call Preferences</h2>
+                <div className="space-y-4">
+                  <div className="grid gap-4 sm:grid-cols-2">
+                    <div>
+                      <label className="mb-1 block text-xs font-semibold text-slate-700">Full name</label>
+                      <input
+                        value={name}
+                        onChange={(e) => setName(e.target.value)}
+                        className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm text-slate-900 focus:border-slate-900 focus:outline-none"
+                      />
+                    </div>
+                    <div>
+                      <label className="mb-1 block text-xs font-semibold text-slate-700">Phone</label>
+                      <input
+                        value={phone}
+                        onChange={(e) => setPhone(e.target.value)}
+                        className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm text-slate-900 focus:border-slate-900 focus:outline-none"
+                      />
+                    </div>
+                  </div>
+                  <div className="grid gap-4 sm:grid-cols-2">
+                    <div>
+                      <label className="mb-1 block text-xs font-semibold text-slate-700">AI call language</label>
+                      <select
+                        value={language}
+                        onChange={(e) => setLanguage(e.target.value as SupportedLang)}
+                        className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-900 focus:border-slate-900 focus:outline-none"
+                      >
+                        {LANGUAGES.map((l) => (
+                          <option key={l.code} value={l.code}>
+                            {l.native}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                    <div>
+                      <label className="mb-1 block text-xs font-semibold text-slate-700">Emergency contact (optional)</label>
+                      <input
+                        value={emergencyContact}
+                        onChange={(e) => setEmergencyContact(e.target.value)}
+                        placeholder="Name & phone number"
+                        className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm text-slate-900 focus:border-slate-900 focus:outline-none"
+                      />
+                    </div>
+                  </div>
+                  <div>
+                    <label className="mb-2 block text-xs font-semibold text-slate-700">Optional priority assistance</label>
+                    <div className="flex flex-wrap gap-2">
+                      {OPTIONAL_TAGS.map((t) => (
+                        <button
+                          key={t.id}
+                          type="button"
+                          onClick={() => toggleTag(t.id)}
+                          className={`cursor-pointer rounded-lg border px-3 py-1.5 text-xs font-medium transition ${
+                            tags.includes(t.id)
+                              ? 'border-slate-900 bg-slate-900 text-white'
+                              : 'border-slate-200 bg-slate-50 text-slate-600'
+                          }`}
+                        >
+                          {t.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-3 pt-2">
+                    <button
+                      type="button"
+                      disabled={saving}
+                      onClick={handleSave}
+                      className="inline-flex cursor-pointer items-center gap-2 rounded-lg bg-slate-900 px-5 py-2.5 text-sm font-semibold text-white hover:bg-slate-800 disabled:opacity-50"
+                    >
+                      <Save className="h-4 w-4" /> {saving ? 'Saving…' : 'Save changes'}
+                    </button>
+                    {savedNotice && (
+                      <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-emerald-700">
+                        <CheckCircle2 className="h-4 w-4" /> Saved &amp; synced live to authority map
+                      </span>
+                    )}
+                  </div>
+                </div>
+              </section>
+            </div>
+          )}
+        </main>
+
+        {/* Bottom Status Bar */}
+        <footer className="flex h-9 shrink-0 items-center justify-center gap-3 border-t border-slate-200/80 bg-white px-4 text-[11px] text-slate-500">
+          <span>GPS: <span className="font-mono">{profile.lat.toFixed(4)}, {profile.lon.toFixed(4)}</span></span>
+          <span className="text-slate-300">•</span>
+          <span>Status: Connected to {cityTitle} Dispatch</span>
+          <span className="hidden text-slate-300 sm:inline">•</span>
+          <span className="hidden sm:inline">Last Updated: Just now</span>
+        </footer>
+      </div>
+
+      {/* Emergency SOS Confirmation Modal */}
+      {showSosModal && (
+        <div className="fixed inset-0 z-[1000] grid place-items-center bg-slate-950/55 p-4 backdrop-blur-xs">
+          <div className="anim-rise w-full max-w-md rounded-2xl border border-red-200 bg-white p-6 shadow-2xl">
+            <div className="mb-4 flex items-center gap-3">
+              <span className="grid h-11 w-11 shrink-0 place-items-center rounded-xl bg-red-100 text-red-600">
+                <Siren className="h-6 w-6" />
+              </span>
+              <div>
+                <h2 className="text-base font-bold text-slate-900">Send Emergency SOS Alert?</h2>
+                <p className="text-xs text-slate-500">Alerts {cityTitle} Authority immediately with your live GPS.</p>
               </div>
+            </div>
+
+            <textarea
+              rows={2}
+              value={sosNote}
+              onChange={(e) => setSosNote(e.target.value)}
+              placeholder="Optional: what is happening? (e.g., Injured, trapped, medical emergency)"
+              className="w-full resize-none rounded-lg border border-slate-200 px-3 py-2 text-sm text-slate-900 placeholder:text-slate-400 focus:border-red-500 focus:outline-none"
+            />
+
+            <div className="mt-5 flex gap-2.5">
               <button
                 type="button"
-                onClick={() => setNav('location')}
-                className="cursor-pointer rounded-lg border border-slate-200 bg-white px-4 py-2 text-xs font-medium text-slate-700 transition hover:bg-slate-50"
+                onClick={() => setShowSosModal(false)}
+                className="flex-1 cursor-pointer rounded-lg border border-slate-200 bg-white py-2.5 text-sm font-semibold text-slate-700 hover:bg-slate-50"
               >
-                Update GPS pin
+                Cancel
               </button>
-            </section>
-          )}
-
-          {/* Clean Telemetry Grid */}
-          <section className="grid grid-cols-2 divide-y divide-slate-200 overflow-hidden rounded-xl border border-slate-200 bg-white sm:grid-cols-4 sm:divide-x sm:divide-y-0">
-            <div className="p-5">
-              <p className="flex items-center gap-1.5 text-xs font-medium text-slate-500">
-                <Thermometer className="h-3.5 w-3.5 text-slate-400" /> Temperature
-              </p>
-              <p className="mt-1 text-2xl font-semibold text-slate-900 tabular-nums">{hazards ? `${hazards.weather.temperature_c}°C` : '—'}</p>
-              <p className="text-xs text-slate-400">{hazards ? `Feels like ${hazards.weather.apparent_temperature_c}°C` : 'Loading'}</p>
+              <button
+                type="button"
+                disabled={sendingSos}
+                onClick={handleConfirmSos}
+                className="flex flex-1 cursor-pointer items-center justify-center gap-2 rounded-lg bg-[#dc2626] py-2.5 text-sm font-bold text-white shadow-sm hover:bg-[#b91c1c] disabled:opacity-50"
+              >
+                {sendingSos ? <Loader2 className="h-4 w-4 animate-spin" /> : <Siren className="h-4 w-4" />}
+                Yes, Send SOS
+              </button>
             </div>
-            <div className="p-5">
-              <p className="flex items-center gap-1.5 text-xs font-medium text-slate-500">
-                <CloudRain className="h-3.5 w-3.5 text-slate-400" /> Rain &amp; river
-              </p>
-              <p className="mt-1 text-2xl font-semibold text-slate-900 tabular-nums">{hazards ? `${hazards.weather.precipitation_mm} mm` : '—'}</p>
-              <p className="text-xs text-slate-400">{hazards ? `Flow ${hazards.flood.river_discharge_m3s} m³/s` : 'Loading'}</p>
-            </div>
-            <div className="p-5">
-              <p className="flex items-center gap-1.5 text-xs font-medium text-slate-500">
-                <Wind className="h-3.5 w-3.5 text-slate-400" /> Wind gusts
-              </p>
-              <p className="mt-1 text-2xl font-semibold text-slate-900 tabular-nums">{hazards ? `${hazards.weather.wind_gusts_kmh}` : '—'} <span className="text-xs font-normal text-slate-400">km/h</span></p>
-              <p className="text-xs text-slate-400">{hazards ? hazards.weather.condition : 'Loading'}</p>
-            </div>
-            <div className="p-5">
-              <p className="flex items-center gap-1.5 text-xs font-medium text-slate-500">
-                <Gauge className="h-3.5 w-3.5 text-slate-400" /> Air quality
-              </p>
-              <p className="mt-1 text-2xl font-semibold text-slate-900 tabular-nums">{hazards ? hazards.air_quality.us_aqi : '—'} <span className="text-xs font-normal text-slate-400">AQI</span></p>
-              <p className="text-xs text-slate-400">{hazards ? `PM2.5 ${hazards.air_quality.pm2_5} µg/m³` : 'Loading'}</p>
-            </div>
-          </section>
-
-          {/* Live Map + Readiness Card */}
-          <div className="grid items-stretch gap-5 lg:grid-cols-12">
-            <div className="lg:col-span-8">
-              <LeafletZoneMap
-                centerLat={activeCampaign ? activeCampaign.lat : profile.lat}
-                centerLon={activeCampaign ? activeCampaign.lon : profile.lon}
-                cityDisplay={profile.cityDisplay}
-                radiusKm={activeCampaign ? activeCampaign.radiusKm : 1.5}
-                citizens={[profile]}
-                calls={activeCall ? [activeCall] : []}
-                interactiveHint={
-                  activeCampaign
-                    ? `Active ${activeCampaign.radiusKm} km alert zone`
-                    : `Live registered pin: ${profile.lat.toFixed(5)}, ${profile.lon.toFixed(5)}`
-                }
-                heightClass="h-[340px]"
-              />
-            </div>
-
-            <aside className="flex flex-col justify-between rounded-2xl border border-slate-200/90 bg-white p-6 shadow-xs lg:col-span-4">
-              <div className="space-y-4">
-                <div className="border-b border-slate-100 pb-3">
-                  <h3 className="text-sm font-bold text-slate-900">Safety Profile</h3>
-                  <p className="text-xs text-slate-500">Synced live with your city command desk.</p>
-                </div>
-
-                <dl className="space-y-3.5 text-sm">
-                  <div className="flex items-start gap-2.5">
-                    <MapPin className="mt-0.5 h-4 w-4 shrink-0 text-red-500" />
-                    <div>
-                      <dt className="text-xs font-medium text-slate-500">Current area</dt>
-                      <dd className="font-semibold text-slate-900">{profile.cityDisplay}</dd>
-                      <dd className="text-[11px] text-slate-400 tabular-nums">
-                        {profile.lat.toFixed(5)}, {profile.lon.toFixed(5)}
-                      </dd>
-                    </div>
-                  </div>
-                  <div className="flex items-start gap-2.5">
-                    <Languages className="mt-0.5 h-4 w-4 shrink-0 text-slate-400" />
-                    <div>
-                      <dt className="text-xs font-medium text-slate-500">Call language</dt>
-                      <dd className="font-semibold text-slate-900">{langLabel}</dd>
-                    </div>
-                  </div>
-                  <div className="flex items-start gap-2.5">
-                    <UserCheck className="mt-0.5 h-4 w-4 shrink-0 text-slate-400" />
-                    <div>
-                      <dt className="text-xs font-medium text-slate-500">Emergency contact</dt>
-                      <dd className="font-semibold text-slate-900">{profile.emergencyContact || 'Not added'}</dd>
-                    </div>
-                  </div>
-                </dl>
-              </div>
-
-              <div className="mt-5 space-y-2 border-t border-slate-100 pt-4">
-                <button
-                  type="button"
-                  onClick={() => setNav('location')}
-                  className="flex w-full cursor-pointer items-center justify-center gap-1.5 rounded-lg bg-slate-900 py-2.5 text-xs font-semibold text-white hover:bg-slate-800"
-                >
-                  <MapPin className="h-3.5 w-3.5" /> Change location / GPS
-                </button>
-              </div>
-            </aside>
           </div>
         </div>
       )}
 
-      {/* TAB 2: ALERT HISTORY */}
-      {nav === 'history' && (
-        <section className="overflow-hidden rounded-2xl border border-slate-200/90 bg-white shadow-xs">
-          <div className="flex items-center justify-between border-b border-slate-100 px-6 py-4">
-            <div>
-              <h2 className="text-sm font-bold text-slate-900">Alert &amp; Call Log</h2>
-              <p className="text-xs text-slate-500">Verified history of emergency check-ins for your account.</p>
-            </div>
-            <span className="text-xs font-medium text-slate-500 tabular-nums">{visibleHistory.length} total</span>
-          </div>
-
-          {visibleHistory.length === 0 ? (
-            <div className="px-6 py-16 text-center text-sm text-slate-500">
-              No emergency check-in calls have been sent to your account yet.
-            </div>
-          ) : (
-            <div className="overflow-x-auto">
-              <table className="w-full text-left text-sm">
-                <thead className="border-b border-slate-100 bg-slate-50 text-xs font-semibold text-slate-500">
-                  <tr>
-                    <th className="px-6 py-3">Date &amp; Time</th>
-                    <th className="px-4 py-3">Alert</th>
-                    <th className="px-4 py-3">Status</th>
-                    <th className="px-6 py-3">Summary</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100">
-                  {visibleHistory.map((h) => {
-                    const st = historyStatusMeta(h, activeCampaign?.id)
-                    return (
-                      <tr key={`${h.campaignId}_${h.citizenUid}`} className="hover:bg-slate-50/70">
-                        <td className="whitespace-nowrap px-6 py-3.5 text-xs text-slate-500 tabular-nums">
-                          {new Date(h.updatedAt).toLocaleString()}
-                        </td>
-                        <td className="whitespace-nowrap px-4 py-3.5 font-medium text-slate-900">
-                          {HAZARD_META[h.hazard]?.short || h.hazard}
-                          {h.customReason && (
-                            <span className="ml-1.5 text-xs font-normal text-slate-500">({h.customReason})</span>
-                          )}
-                        </td>
-                        <td className="whitespace-nowrap px-4 py-3.5">
-                          <span className={`inline-flex rounded-md border px-2 py-0.5 text-xs font-semibold ${st.cls}`}>
-                            {st.label}
-                          </span>
-                        </td>
-                        <td className="px-6 py-3.5 text-xs text-slate-600">
-                          {h.englishTranslation
-                            ? `"${h.englishTranslation}"`
-                            : h.triage?.reasoning || 'No response recorded'}
-                        </td>
-                      </tr>
-                    )
-                  })}
-                </tbody>
-              </table>
-            </div>
-          )}
-        </section>
-      )}
-
-      {/* TAB 3: LOCATION & SAFETY (Full clean page, live GPS + map pin picker!) */}
-      {nav === 'location' && (
-        <div className="mx-auto max-w-3xl space-y-5">
-          <section className="rounded-2xl border border-slate-200/90 bg-white p-6 shadow-xs">
-            <div className="mb-5 border-b border-slate-100 pb-4">
-              <h2 className="text-base font-bold text-slate-900">Live Location &amp; GPS Pin</h2>
-              <p className="text-xs text-slate-500">
-                Use GPS, search your street, or click the map. Saving updates your live dot on the authority dashboard instantly.
-              </p>
-            </div>
-
-            <CityPicker
-              value={selectedCity.cityDisplay}
-              onSelect={setSelectedCity}
-              showGpsButton
-              showMapPicker
-              initialLat={selectedCity.lat}
-              initialLon={selectedCity.lon}
-            />
-          </section>
-
-          <section className="rounded-2xl border border-slate-200/90 bg-white p-6 shadow-xs">
-            <h2 className="mb-4 text-base font-bold text-slate-900">Contact &amp; Preferences</h2>
-
-            <div className="space-y-4">
-              <div className="grid gap-4 sm:grid-cols-2">
-                <div>
-                  <label className="mb-1 block text-xs font-semibold text-slate-700">Full name</label>
-                  <input
-                    value={name}
-                    onChange={(e) => setName(e.target.value)}
-                    className="w-full rounded-xl border border-slate-200 px-3.5 py-2.5 text-sm text-slate-900 focus:border-slate-900 focus:outline-none"
-                  />
-                </div>
-                <div>
-                  <label className="mb-1 block text-xs font-semibold text-slate-700">Phone</label>
-                  <input
-                    value={phone}
-                    onChange={(e) => setPhone(e.target.value)}
-                    className="w-full rounded-xl border border-slate-200 px-3.5 py-2.5 text-sm text-slate-900 focus:border-slate-900 focus:outline-none"
-                  />
-                </div>
-              </div>
-
-              <div className="grid gap-4 sm:grid-cols-2">
-                <div>
-                  <label className="mb-1 block text-xs font-semibold text-slate-700">Preferred call language</label>
-                  <select
-                    value={language}
-                    onChange={(e) => setLanguage(e.target.value as SupportedLang)}
-                    className="w-full rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-sm text-slate-900 focus:border-slate-900 focus:outline-none"
-                  >
-                    {LANGUAGES.map((l) => (
-                      <option key={l.code} value={l.code}>
-                        {l.native}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-                <div>
-                  <label className="mb-1 block text-xs font-semibold text-slate-700">Emergency contact (optional)</label>
-                  <input
-                    value={emergencyContact}
-                    onChange={(e) => setEmergencyContact(e.target.value)}
-                    placeholder="Name & phone number"
-                    className="w-full rounded-xl border border-slate-200 px-3.5 py-2.5 text-sm text-slate-900 focus:border-slate-900 focus:outline-none"
-                  />
-                </div>
-              </div>
-
-              <div>
-                <label className="mb-2 block text-xs font-semibold text-slate-700">Optional priority assistance</label>
-                <div className="flex flex-wrap gap-2">
-                  {OPTIONAL_TAGS.map((t) => (
-                    <button
-                      key={t.id}
-                      type="button"
-                      onClick={() => toggleTag(t.id)}
-                      className={`cursor-pointer rounded-lg border px-3 py-1.5 text-xs font-medium transition ${
-                        tags.includes(t.id)
-                          ? 'border-slate-900 bg-slate-900 text-white'
-                          : 'border-slate-200 bg-slate-50 text-slate-600 hover:bg-slate-100'
-                      }`}
-                    >
-                      {t.label}
-                    </button>
-                  ))}
-                </div>
-              </div>
-
-              <div className="flex flex-wrap items-center gap-3 pt-2">
-                <button
-                  type="button"
-                  disabled={saving}
-                  onClick={handleSave}
-                  className="inline-flex cursor-pointer items-center gap-2 rounded-lg bg-blue-600 px-5 py-2.5 text-sm font-semibold text-white hover:bg-blue-700 disabled:opacity-50"
-                >
-                  <Save className="h-4 w-4" /> {saving ? 'Saving…' : 'Save & sync live'}
-                </button>
-                {savedNotice && (
-                  <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-emerald-700">
-                    <CheckCircle2 className="h-4 w-4" /> Saved — updated live on authority map
-                  </span>
-                )}
-              </div>
-            </div>
-          </section>
-        </div>
-      )}
-
-      {/* Real Incoming Emergency Call */}
+      {/* Real Incoming Emergency Call Modal */}
       {showRealCallModal && activeCall && activeCampaign && (
         <VoiceCallModal
           call={activeCall}
@@ -549,6 +838,6 @@ export function CitizenDashboard({
           onClose={() => setDismissedCallKey(callKey)}
         />
       )}
-    </AppShell>
+    </div>
   )
 }

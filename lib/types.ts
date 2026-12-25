@@ -21,6 +21,9 @@ export interface UserProfile {
   dailyCheckInTime?: string
   agencyName?: string
   isDemo?: boolean
+  sosActive?: boolean
+  sosNote?: string
+  sosAt?: string
   createdAt: string
   updatedAt: string
 }

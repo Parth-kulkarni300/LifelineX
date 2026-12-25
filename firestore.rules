@@ -21,7 +21,10 @@ service cloud.firestore {
         request.auth.uid == userId ||
         (isAuthority() && request.resource.data.isDemo == true)
       );
-      allow update: if isSignedIn() && request.auth.uid == userId;
+      allow update: if isSignedIn() && (
+        request.auth.uid == userId ||
+        isAuthority()
+      );
       allow delete: if isSignedIn() && (
         request.auth.uid == userId ||
         (isAuthority() && resource.data.isDemo == true)
