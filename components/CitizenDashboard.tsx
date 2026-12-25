@@ -133,7 +133,16 @@ export function CitizenDashboard({
     [activeCall]
   )
   const showRealCallModal = Boolean(activeCall && activeCall.status === 'calling' && callKey !== dismissedCallKey)
-  const visibleHistory = useMemo(() => history.filter((h) => h.status !== 'skipped_out_of_zone'), [history])
+  const visibleHistory = useMemo(() => {
+    const byCampaign = new Map<string, CallDoc>()
+    for (const h of history) {
+      if (h.status !== 'skipped_out_of_zone') byCampaign.set(h.campaignId, h)
+    }
+    if (activeCall && activeCall.status !== 'skipped_out_of_zone') {
+      byCampaign.set(activeCall.campaignId, activeCall)
+    }
+    return Array.from(byCampaign.values()).sort((a, b) => (b.updatedAt || '').localeCompare(a.updatedAt || ''))
+  }, [history, activeCall])
   const distToHazard = activeCampaign
     ? haversineKm(profile.lat, profile.lon, activeCampaign.lat, activeCampaign.lon)
     : null

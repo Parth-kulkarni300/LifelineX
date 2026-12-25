@@ -156,25 +156,31 @@ export function subscribeCitizenCall(
   )
 }
 
-export function subscribeCitizenCallHistory(citizenUid: string, cityKey: string, cb: (calls: CallDoc[]) => void): () => void {
-  const q = query(
-    collection(getFirebaseDb(), 'campaigns'),
-    where('city', '==', cityKey)
-  )
+export function subscribeCitizenCallHistory(citizenUid: string, _cityKey: string, cb: (calls: CallDoc[]) => void): () => void {
+  // Watch ALL campaigns (avoids missing history when city name differs like "nagpur" vs "nagpur rural")
+  const q = query(collection(getFirebaseDb(), 'campaigns'))
   return onSnapshot(
     q,
     async (campSnap) => {
-      const results: CallDoc[] = []
-      for (const cDoc of campSnap.docs) {
-        try {
-          const callSnap = await getDoc(doc(getFirebaseDb(), 'campaigns', cDoc.id, 'calls', citizenUid))
-          if (callSnap.exists()) {
-            results.push(callSnap.data() as CallDoc)
+      const sortedDocs = [...campSnap.docs]
+        .sort((a, b) => {
+          const ca = String((a.data() as CampaignDoc).createdAt || '')
+          const cbTime = String((b.data() as CampaignDoc).createdAt || '')
+          return cbTime.localeCompare(ca)
+        })
+        .slice(0, 40)
+
+      const fetched = await Promise.all(
+        sortedDocs.map(async (cDoc) => {
+          try {
+            const callSnap = await getDoc(doc(getFirebaseDb(), 'campaigns', cDoc.id, 'calls', citizenUid))
+            return callSnap.exists() ? (callSnap.data() as CallDoc) : null
+          } catch {
+            return null
           }
-        } catch {
-          // Citizen was not part of this campaign or doc doesn't exist
-        }
-      }
+        })
+      )
+      const results = fetched.filter((x): x is CallDoc => x !== null)
       results.sort((a, b) => (b.updatedAt || '').localeCompare(a.updatedAt || ''))
       cb(results)
     },

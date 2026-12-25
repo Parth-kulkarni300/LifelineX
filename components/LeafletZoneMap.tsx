@@ -28,6 +28,7 @@ export function LeafletZoneMap({
   fullBleed = false,
   radarRings = false,
   safeMode = false,
+  focusPoint = null,
 }: {
   centerLat: number
   centerLon: number
@@ -44,6 +45,7 @@ export function LeafletZoneMap({
   fullBleed?: boolean
   radarRings?: boolean
   safeMode?: boolean
+  focusPoint?: { lat: number; lon: number; key: number } | null
 }) {
   const containerRef = useRef<HTMLDivElement | null>(null)
   const mapRef = useRef<LeafletMap | null>(null)
@@ -222,6 +224,12 @@ export function LeafletZoneMap({
     }
     if (mapReady) sync()
   }, [mapReady, centerLat, centerLon, cityDisplay, radiusKm, citizens, calls, radarRings, safeMode])
+
+  // Pan/zoom strictly to a focused citizen pin WITHOUT moving the locked epicenter!
+  useEffect(() => {
+    if (!mapReady || !focusPoint || !mapRef.current) return
+    mapRef.current.flyTo([focusPoint.lat, focusPoint.lon], 16, { duration: 0.75 })
+  }, [mapReady, focusPoint])
 
   if (fullBleed) {
     return <div ref={containerRef} className="h-full w-full" />

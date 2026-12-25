@@ -21,7 +21,7 @@ import httpx
 from dotenv import load_dotenv
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect, UploadFile, File, Query
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, Response
 from pydantic import BaseModel
 
 load_dotenv()
@@ -29,6 +29,7 @@ load_dotenv()
 from .geo import GLOBAL_PRESETS, haversine_km, compass_bearing
 from .hazards import fetch_live_hazards, geocode_place
 from .ai_agent import get_active_provider, get_opening_prompt, process_call_turn
+from .tts_service import get_tts_status, synthesize_speech
 from .audio_dsp import denoise_wav_with_metrics
 from .registry import seed_zone_residents, compute_priority_score
 
@@ -184,8 +185,37 @@ async def health():
         "service": "LifelineX API",
         "ai_provider": provider,
         "ai_model": model,
+        "tts": get_tts_status(),
         "timestamp": datetime.now(timezone.utc).isoformat(),
     }
+
+
+class TtsReq(BaseModel):
+    text: str
+    language: str = "en"
+    tone: str = "urgent"  # urgent | calm | reassuring
+    provider: Optional[str] = "auto"  # auto | elevenlabs | gnani
+
+
+@app.post("/api/tts")
+async def text_to_speech(req: TtsReq):
+    """Synthesize expressive, human-like emergency dispatch speech via ElevenLabs or Gnani."""
+    try:
+        audio_bytes, media_type, used_provider = await synthesize_speech(
+            text=req.text,
+            language=req.language,
+            tone=req.tone,
+            provider=req.provider,
+        )
+        return Response(
+            content=audio_bytes,
+            media_type=media_type,
+            headers={"X-TTS-Provider": used_provider, "Cache-Control": "no-store"},
+        )
+    except ValueError as exc:
+        return JSONResponse(status_code=400, content={"error": str(exc)})
+    except Exception as exc:
+        return JSONResponse(status_code=502, content={"error": f"TTS synthesis failed: {exc}"})
 
 
 @app.get("/api/hazards/live")
@@ -656,6 +686,63 @@ async def ai_turn(req: StatelessTurnReq):
         hazard_score=req.hazard_score,
     )
     return {"ok": True, "ai": ai_out, "status": status, "priority_score": priority}
+
+
+@app.post("/api/ai/voice-turn")
+async def ai_voice_turn(req: StatelessTurnReq):
+    """Single-round-trip live phone call turn: runs Groq LLM triage + neural TTS immediately on the backend."""
+    profile = {"name": req.resident_name, "tags": req.tags, "address_note": req.address_note}
+    ai_out = await process_call_turn(
+        hazard=req.hazard,
+        language=req.language,
+        history=req.history,
+        user_transcript=req.transcript,
+        resident_profile=profile,
+        custom_reason=req.custom_reason or "",
+    )
+    sev = ai_out["triage"]["severity"]
+    call_status = ai_out.get("call_status")
+    if call_status in ("calling", "help", "safe"):
+        status = call_status
+    elif sev == "CRITICAL":
+        status = "help"
+    elif sev == "SAFE":
+        status = "safe"
+    else:
+        status = "calling"
+    priority = compute_priority_score(
+        {"status": status, "triage": ai_out["triage"], "tags": req.tags},
+        hazard_score=req.hazard_score,
+    )
+
+    audio_b64: Optional[str] = None
+    audio_mime: Optional[str] = None
+    tts_provider: Optional[str] = None
+    reply_text = (ai_out.get("reply") or "").strip()
+    if reply_text:
+        try:
+            tone = "reassuring" if status == "safe" else "urgent"
+            audio_bytes, media_type, used_provider = await synthesize_speech(
+                text=reply_text,
+                language=req.language,
+                tone=tone,
+                provider="auto",
+            )
+            audio_b64 = base64.b64encode(audio_bytes).decode("ascii")
+            audio_mime = media_type
+            tts_provider = used_provider
+        except Exception:
+            pass
+
+    return {
+        "ok": True,
+        "ai": ai_out,
+        "status": status,
+        "priority_score": priority,
+        "audio_base64": audio_b64,
+        "audio_mime": audio_mime,
+        "tts_provider": tts_provider,
+    }
 
 
 @app.websocket("/ws")

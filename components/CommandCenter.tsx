@@ -9,10 +9,13 @@ import {
   ChevronLeft,
   ChevronRight,
   CloudRain,
+  Copy,
+  ExternalLink,
   Gauge,
   Loader2,
   LogOut,
   MapPin,
+  Phone,
   PhoneCall,
   RefreshCw,
   RotateCcw,
@@ -23,6 +26,7 @@ import {
   Trash2,
   UserPlus,
   Wind,
+  X,
 } from 'lucide-react'
 import { CallDoc, CampaignDoc, HazardMode, LiveHazards, UserProfile } from '@/lib/types'
 import { HAZARD_META } from '@/lib/i18n'
@@ -56,6 +60,22 @@ export function CommandCenter({ profile }: { profile: UserProfile }) {
   const [targetLat, setTargetLat] = useState<number>(profile.lat)
   const [targetLon, setTargetLon] = useState<number>(profile.lon)
   const [targetLabel, setTargetLabel] = useState<string>(profile.cityDisplay)
+  const [focusPoint, setFocusPoint] = useState<{ lat: number; lon: number; key: number } | null>(null)
+  const epicenterLocked = Boolean(campaign)
+  const [dispatchInfo, setDispatchInfo] = useState<{
+    name: string
+    statusLabel: string
+    phone: string
+    tags: string[]
+    area: string
+    lat: number
+    lon: number
+    note: string
+    reasoning?: string
+    language?: string
+    distanceKm?: number
+  } | null>(null)
+  const [copiedKey, setCopiedKey] = useState<string>('')
   const [launching, setLaunching] = useState(false)
   const [seeding, setSeeding] = useState(false)
   const [leftOpen, setLeftOpen] = useState(true)
@@ -102,6 +122,14 @@ export function CommandCenter({ profile }: { profile: UserProfile }) {
     if (!campaign) {
       setCalls([])
       return
+    }
+    // Keep epicenter pinned & locked to the active campaign's exact zone
+    if (Number.isFinite(campaign.lat) && Number.isFinite(campaign.lon)) {
+      setTargetLat(campaign.lat)
+      setTargetLon(campaign.lon)
+    }
+    if (Number.isFinite(campaign.radiusKm)) {
+      setRadiusKm(campaign.radiusKm)
     }
     return subscribeCampaignCalls(campaign.id, setCalls)
   }, [campaign])
@@ -233,11 +261,16 @@ export function CommandCenter({ profile }: { profile: UserProfile }) {
           radiusKm={radiusKm}
           citizens={citizens}
           calls={visibleCalls}
-          onCenterChange={(lat, lon) => {
-            setTargetLat(lat)
-            setTargetLon(lon)
-            setTargetLabel(`Pinned (${lat.toFixed(4)}, ${lon.toFixed(4)})`)
-          }}
+          focusPoint={focusPoint}
+          onCenterChange={
+            epicenterLocked
+              ? undefined
+              : (lat, lon) => {
+                  setTargetLat(lat)
+                  setTargetLon(lon)
+                  setTargetLabel(`Pinned (${lat.toFixed(4)}, ${lon.toFixed(4)})`)
+                }
+          }
           fullBleed
           radarRings
         />
@@ -289,13 +322,15 @@ export function CommandCenter({ profile }: { profile: UserProfile }) {
           <button
             type="button"
             onClick={() => {
-              setTargetLat(profile.lat)
-              setTargetLon(profile.lon)
-              setTargetLabel(profile.cityDisplay)
+              if (!epicenterLocked) {
+                setTargetLat(profile.lat)
+                setTargetLon(profile.lon)
+                setTargetLabel(profile.cityDisplay)
+              }
               fetchHazards()
             }}
             className="grid h-8 w-8 cursor-pointer place-items-center rounded-xl border border-slate-200/90 bg-white/80 text-slate-600 hover:bg-white"
-            title="Reset center & refresh"
+            title={epicenterLocked ? 'Refresh weather (epicenter locked)' : 'Reset center & refresh'}
           >
             <RefreshCw className={`h-3.5 w-3.5 ${loadingHz ? 'animate-spin' : ''}`} />
           </button>
@@ -361,6 +396,12 @@ export function CommandCenter({ profile }: { profile: UserProfile }) {
                     key={i}
                     type="button"
                     onClick={() => {
+                      if (epicenterLocked) {
+                        setFocusPoint({ lat: r.lat, lon: r.lon, key: Date.now() })
+                        setAreaResults([])
+                        setFeedback({ type: 'ok', text: 'Map moved to searched area. Unlock epicenter to move the hazard circle.' })
+                        return
+                      }
                       setTargetLat(r.lat)
                       setTargetLon(r.lon)
                       setTargetLabel(r.name)
@@ -669,9 +710,18 @@ export function CommandCenter({ profile }: { profile: UserProfile }) {
                   <button
                     type="button"
                     onClick={() => {
-                      setTargetLat(c.lat)
-                      setTargetLon(c.lon)
-                      setTargetLabel(c.cityDisplay)
+                      setFocusPoint({ lat: c.lat, lon: c.lon, key: Date.now() })
+                      setDispatchInfo({
+                        name: c.name,
+                        statusLabel: 'CITIZEN SOS',
+                        phone: c.phone || '',
+                        tags: c.tags || [],
+                        area: c.cityDisplay,
+                        lat: c.lat,
+                        lon: c.lon,
+                        note: c.sosNote || 'Emergency SOS triggered by citizen.',
+                        language: c.language,
+                      })
                     }}
                     className="flex-1 cursor-pointer rounded-lg bg-red-600 py-2 text-xs font-bold text-white hover:bg-red-700"
                   >
@@ -747,9 +797,21 @@ export function CommandCenter({ profile }: { profile: UserProfile }) {
                     <button
                       type="button"
                       onClick={() => {
-                        setTargetLat(call.lat)
-                        setTargetLon(call.lon)
-                        setTargetLabel(call.addressNote || call.name)
+                        const liveCitizen = citizens.find((c) => c.uid === call.citizenUid)
+                        setFocusPoint({ lat: call.lat, lon: call.lon, key: Date.now() })
+                        setDispatchInfo({
+                          name: call.name,
+                          statusLabel: call.status === 'no_answer' ? 'NO ANSWER' : 'EMERGENCY',
+                          phone: liveCitizen?.phone || call.phone || '',
+                          tags: liveCitizen?.tags?.length ? liveCitizen.tags : call.tags || [],
+                          area: liveCitizen?.cityDisplay || call.addressNote || cityShort,
+                          lat: call.lat,
+                          lon: call.lon,
+                          note: call.englishTranslation || '',
+                          reasoning: call.triage?.reasoning,
+                          language: call.language,
+                          distanceKm: call.distanceKm,
+                        })
                       }}
                       className="flex-1 cursor-pointer rounded-lg bg-red-600 py-2 text-xs font-bold text-white hover:bg-red-700"
                     >
@@ -787,6 +849,143 @@ export function CommandCenter({ profile }: { profile: UserProfile }) {
           </div>
         )}
       </div>
+
+      {/* COMPACT DISPATCH / LOCATE BRIEF MODAL */}
+      {dispatchInfo && (() => {
+        const coordsStr = `${dispatchInfo.lat.toFixed(6)}, ${dispatchInfo.lon.toFixed(6)}`
+        const gmapsUrl = `https://www.google.com/maps?q=${dispatchInfo.lat.toFixed(6)},${dispatchInfo.lon.toFixed(6)}`
+        const tagLabelMap: Record<string, string> = {
+          elderly: 'Older adult (65+)',
+          living_alone: 'Living alone',
+          mobility: 'Wheelchair / mobility help',
+          wheelchair: 'Wheelchair / mobility help',
+          medical_device: 'Medical device dependent',
+        }
+        const copyText = (val: string, key: string) => {
+          navigator.clipboard?.writeText(val).catch(() => {})
+          setCopiedKey(key)
+          setTimeout(() => setCopiedKey(''), 1800)
+        }
+        const briefText = [
+          `LIFELINEX DISPATCH — ${dispatchInfo.statusLabel}`,
+          `Citizen: ${dispatchInfo.name}`,
+          `Phone: ${dispatchInfo.phone || 'Not provided'}`,
+          `Area: ${dispatchInfo.area}`,
+          `GPS: ${coordsStr}`,
+          `Google Maps: ${gmapsUrl}`,
+          dispatchInfo.tags.length > 0 ? `Priority: ${dispatchInfo.tags.map((t) => tagLabelMap[t] || t.replace(/_/g, ' ')).join(', ')}` : '',
+          dispatchInfo.note ? `Report: "${dispatchInfo.note}"` : '',
+        ].filter(Boolean).join('\n')
+
+        return (
+          <div className="fixed inset-0 z-[1000] grid place-items-center bg-slate-950/45 p-4 backdrop-blur-xs">
+            <div className="anim-rise w-full max-w-md overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl">
+              <div className="flex items-start justify-between border-b border-slate-100 bg-red-50/80 px-5 py-4">
+                <div>
+                  <span className="inline-flex items-center gap-1.5 rounded-md bg-red-600 px-2 py-0.5 text-[10px] font-extrabold uppercase tracking-wider text-white">
+                    <AlertTriangle className="h-3 w-3" /> {dispatchInfo.statusLabel}
+                  </span>
+                  <h3 className="mt-2 text-lg font-extrabold text-slate-900">{dispatchInfo.name}</h3>
+                  <p className="text-xs text-slate-600">
+                    {dispatchInfo.area}
+                    {typeof dispatchInfo.distanceKm === 'number' ? ` · ${dispatchInfo.distanceKm} km from epicenter` : ''}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setDispatchInfo(null)}
+                  className="grid h-8 w-8 cursor-pointer place-items-center rounded-lg border border-slate-200 bg-white text-slate-500 hover:bg-slate-100 hover:text-slate-900"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+
+              <div className="space-y-3.5 p-5">
+                {/* Exact GPS Coordinates */}
+                <div className="flex items-center justify-between gap-3 rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5">
+                  <div className="min-w-0">
+                    <div className="text-[10px] font-bold uppercase tracking-wider text-slate-500">Exact GPS Coordinates</div>
+                    <div className="mt-0.5 font-mono text-sm font-bold text-slate-900 tabular-nums">{coordsStr}</div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => copyText(coordsStr, 'gps')}
+                    className="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-[11px] font-semibold text-slate-700 hover:bg-slate-100"
+                  >
+                    <Copy className="h-3 w-3" /> {copiedKey === 'gps' ? 'Copied' : 'Copy'}
+                  </button>
+                </div>
+
+                {/* Phone Number */}
+                <div className="flex items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white px-3.5 py-2.5">
+                  <div className="min-w-0">
+                    <div className="text-[10px] font-bold uppercase tracking-wider text-slate-500">Citizen Phone</div>
+                    <div className="mt-0.5 text-sm font-bold text-slate-900">
+                      {dispatchInfo.phone || 'Not provided'}
+                    </div>
+                  </div>
+                  {dispatchInfo.phone && (
+                    <a
+                      href={`tel:${dispatchInfo.phone}`}
+                      className="inline-flex shrink-0 items-center gap-1 rounded-lg bg-slate-900 px-3 py-1.5 text-[11px] font-semibold text-white hover:bg-slate-800"
+                    >
+                      <Phone className="h-3 w-3" /> Call
+                    </a>
+                  )}
+                </div>
+
+                {/* Optional Priority Tags (shown ONLY if citizen added them) */}
+                {dispatchInfo.tags.length > 0 && (
+                  <div className="rounded-xl border border-amber-200 bg-amber-50/70 px-3.5 py-2.5">
+                    <div className="text-[10px] font-bold uppercase tracking-wider text-amber-800">Optional Priority</div>
+                    <div className="mt-1.5 flex flex-wrap gap-1.5">
+                      {dispatchInfo.tags.map((t) => (
+                        <span
+                          key={t}
+                          className="rounded-full border border-amber-300 bg-white px-2.5 py-0.5 text-[11px] font-semibold text-amber-900"
+                        >
+                          {tagLabelMap[t] || t.replace(/_/g, ' ')}
+                        </span>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                {/* Report quote & reasoning */}
+                {(dispatchInfo.note || dispatchInfo.reasoning) && (
+                  <div className="rounded-xl border border-red-100 bg-red-50/50 px-3.5 py-2.5">
+                    {dispatchInfo.note && (
+                      <p className="text-xs font-medium italic text-slate-900">&ldquo;{dispatchInfo.note}&rdquo;</p>
+                    )}
+                    {dispatchInfo.reasoning && (
+                      <p className="mt-1 text-[11px] leading-relaxed text-slate-600">{dispatchInfo.reasoning}</p>
+                    )}
+                  </div>
+                )}
+
+                {/* Primary Google Maps Action + Copy Brief */}
+                <div className="flex gap-2 pt-1">
+                  <a
+                    href={gmapsUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-xl bg-red-600 py-2.5 text-xs font-bold text-white shadow-sm transition hover:bg-red-700"
+                  >
+                    <ExternalLink className="h-3.5 w-3.5" /> Open in Google Maps
+                  </a>
+                  <button
+                    type="button"
+                    onClick={() => copyText(briefText, 'brief')}
+                    className="inline-flex cursor-pointer items-center justify-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                  >
+                    <Copy className="h-3.5 w-3.5" /> {copiedKey === 'brief' ? 'Copied!' : 'Copy Brief'}
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+        )
+      })()}
     </div>
   )
 }
