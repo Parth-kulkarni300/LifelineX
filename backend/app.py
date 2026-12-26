@@ -504,12 +504,12 @@ class StatelessTurnReq(BaseModel):
 
 
 @app.get("/api/ai/opening")
-async def ai_opening(hazard: str = "flood", language: str = "en", reason: str = ""):
-    """Stateless opening voice prompt for Firestore-backed campaigns."""
+async def ai_opening(hazard: str = "flood", language: str = "en", reason: str = "", name: str = ""):
+    """Stateless opening voice prompt for Firestore-backed campaigns (never leaks raw placeholders)."""
     return {
         "hazard": hazard,
         "language": language,
-        "opening_prompt": get_opening_prompt(hazard, language, custom_reason=reason),
+        "opening_prompt": get_opening_prompt(hazard, language, custom_reason=reason, name=name),
     }
 
 

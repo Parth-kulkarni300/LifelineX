@@ -22,44 +22,44 @@ SUPPORTED_LANGS = {
 
 OPENING_PROMPTS: Dict[str, Dict[str, str]] = {
     "flood": {
-        "en": "Hey, stay on the line with me — this is LifelineX Emergency Dispatch. We've got flood water rising fast near your area. Are you somewhere safe right now, and is the water close to you?",
-        "es": "Por favor quédate en la línea — habla LifelineX Emergencias. El agua está subiendo rápido cerca de tu zona. ¿Estás en un lugar seguro ahora mismo?",
-        "hi": "रुकिए, लाइन पर बने रहिए — मैं LifelineX आपातकालीन नियंत्रण कक्ष से बोल रही हूँ। आपके इलाके में पानी तेज़ी से बढ़ रहा है। क्या आप अभी सुरक्षित जगह पर हैं?",
-        "mr": "थांबा, लाईनवर रहा — मी LifelineX आणीबाणी नियंत्रण कक्षातून बोलतेय. तुमच्या भागात पाणी वेगाने वाढत आहे. तुम्ही आत्ता सुरक्षित ठिकाणी आहात का?",
-        "ta": "தயவுசெய்து லைனில் இருங்கள் — நான் LifelineX அவசர கட்டுப்பாட்டு மையத்திலிருந்து பேசுகிறேன். உங்கள் பகுதியில் வெள்ள நீர் வேகமாக உயர்கிறது. நீங்கள் இப்போது பாதுகாப்பாக இருக்கிறீர்களா?",
-        "bn": "দয়া করে লাইনে থাকুন — আমি LifelineX জরুরি কন্ট্রোল রুম থেকে বলছি। আপনার এলাকায় জল দ্রুত বাড়ছে। আপনি কি এখন নিরাপদ জায়গায় আছেন?",
+        "en": "Hello {name}, I am speaking from LifelineX Emergency. We're seeing flood water rising fast near your area. Are you somewhere safe right now, and is the water close to you?",
+        "es": "Hola {name}, hablo de LifelineX Emergencias. El agua está subiendo rápido cerca de tu zona. ¿Estás en un lugar seguro ahora mismo?",
+        "hi": "नमस्ते {name}, मैं LifelineX इमरजेंसी से बोल रही हूँ। आपके इलाके में पानी तेज़ी से बढ़ रहा है। क्या आप अभी सुरक्षित जगह पर हैं?",
+        "mr": "नमस्कार {name}, मी LifelineX इमर्जन्सीमधून बोलतेय। तुमच्या भागात पाणी वेगाने वाढत आहे. तुम्ही आत्ता सुरक्षित ठिकाणी आहात का?",
+        "ta": "வணக்கம் {name}, நான் LifelineX அவசர மையத்திலிருந்து பேசுகிறேன். உங்கள் பகுதியில் வெள்ள நீர் வேகமாக உயர்கிறது. நீங்கள் இப்போது பாதுகாப்பாக இருக்கிறீர்களா?",
+        "bn": "নমস্কার {name}, আমি LifelineX ইমার্জেন্সি থেকে বলছি। আপনার এলাকায় জল দ্রুত বাড়ছে। আপনি কি এখন নিরাপদ জায়গায় আছেন?",
     },
     "heatwave": {
-        "en": "Hey, I'm calling from LifelineX Emergency Dispatch — we're seeing dangerous heat levels right around you. Do you have cool shelter and drinking water right now, and are you feeling okay?",
-        "es": "Hola, te llamo de LifelineX Emergencias — hay un calor peligroso en tu zona ahora mismo. ¿Tienes agua y un lugar fresco donde resguardarte? ¿Te sientes bien?",
-        "hi": "हेलो, मैं LifelineX नियंत्रण कक्ष से बोल रही हूँ — आपके इलाके में गर्मी बहुत खतरनाक हो गई है। क्या आपके पास अभी पानी और ठंडी जगह है? सब ठीक महसूस कर रहे हैं?",
-        "mr": "हॅलो, मी LifelineX नियंत्रण कक्षातून बोलतेय — तुमच्या भागात उष्णता खूप धोकादायक झाली आहे. तुमच्याकडे पाणी आणि सावली आहे का? तुम्हाला बरं वाटतंय का?",
-        "ta": "வணக்கம், நான் LifelineX கட்டுப்பாட்டு மையத்திலிருந்து பேசுகிறேன் — உங்கள் பகுதியில் வெப்பம் மிகவும் அதிகமாக உள்ளது. குடிநீரும் குளிர்ந்த இடமும் உள்ளதா? நலமாக இருக்கிறீர்களா?",
-        "bn": "হ্যালো, আমি LifelineX কন্ট্রোল রুম থেকে বলছি — আপনার এলাকায় গরম খুব বিপজ্জনক হয়ে উঠেছে। আপনার কাছে কি জল আর ঠান্ডা জায়গা আছে? সবাই সুস্থ আছেন?",
+        "en": "Hello {name}, I am speaking from LifelineX Emergency. Dangerous heat levels are active near your zone. Do you have cool shelter and drinking water right now, and are you feeling okay?",
+        "es": "Hola {name}, hablo de LifelineX Emergencias. Hay un calor peligroso en tu zona ahora mismo. ¿Tienes agua y un lugar fresco? ¿Te sientes bien?",
+        "hi": "नमस्ते {name}, मैं LifelineX इमरजेंसी से बोल रही हूँ। आपके इलाके में गर्मी बहुत खतरनाक हो गई है। क्या आपके पास अभी पानी और ठंडी जगह है? सब ठीक महसूस कर रहे हैं?",
+        "mr": "नमस्कार {name}, मी LifelineX इमर्जन्सीमधून बोलतेय। तुमच्या भागात उष्णता खूप धोकादायक झाली आहे. तुमच्याकडे पाणी आणि सावली आहे का? तुम्हाला बरं वाटतंय का?",
+        "ta": "வணக்கம் {name}, நான் LifelineX அவசர மையத்திலிருந்து பேசுகிறேன். உங்கள் பகுதியில் வெப்பம் மிகவும் அதிகமாக உள்ளது. குடிநீரும் குளிர்ந்த இடமும் உள்ளதா?",
+        "bn": "নমস্কার {name}, আমি LifelineX ইমার্জেন্সি থেকে বলছি। আপনার এলাকায় গরম খুব বিপজ্জনক হয়ে উঠেছে। আপনার কাছে কি জল আর ঠান্ডা জায়গা আছে?",
     },
     "storm": {
-        "en": "Hey, stay with me for a second — LifelineX Emergency Dispatch here. A severe storm and poor air are hitting right near your zone. Are you safely indoors right now, and is everyone breathing okay?",
-        "es": "Quédate un segundo en la línea — habla LifelineX Emergencias. Hay una tormenta fuerte y aire peligroso cerca de ti. ¿Estás bajo techo y todos respiran bien?",
-        "hi": "सुनिए, बस एक सेकंड लाइन पर रहिए — LifelineX नियंत्रण कक्ष से बोल रही हूँ। आपके पास गंभीर तूफ़ान और खतरनाक धुआँ है। क्या आप सुरक्षित अंदर हैं और किसी को सांस लेने में दिक्कत तो नहीं?",
-        "mr": "ऐका, एक सेकंद लाईनवर रहा — मी LifelineX नियंत्रण कक्षातून बोलतेय. तुमच्या जवळ गंभीर वादळ आणि धोकादायक हवा आहे. तुम्ही सुरक्षित आत आहात का?",
-        "ta": "LifelineX கட்டுப்பாட்டு மையத்திலிருந்து அவசர அழைப்பு. உங்கள் பகுதியில் கடுமையான புயல் அல்லது நச்சுப் புகை உள்ளது. நீங்கள் பாதுகாப்பாக உள்ளே இருக்கிறீர்களா?",
-        "bn": "LifelineX কন্ট্রোল রুম থেকে জরুরি কল। আপনার এলাকায় তীব্র ঝড় বা বিপজ্জনক ধোঁয়া রয়েছে। আপনি কি নিরাপদে ঘরের ভেতরে আছেন এবং সবাই সুস্থ আছেন?",
+        "en": "Hello {name}, I am speaking from LifelineX Emergency. A severe storm and poor air are hitting near your area. Are you safely indoors right now, and is everyone breathing okay?",
+        "es": "Hola {name}, hablo de LifelineX Emergencias. Hay una tormenta fuerte y aire peligroso cerca de ti. ¿Estás bajo techo y todos respiran bien?",
+        "hi": "नमस्ते {name}, मैं LifelineX इमरजेंसी से बोल रही हूँ। आपके पास गंभीर तूफ़ान और खतरनाक धुआँ है। क्या आप सुरक्षित अंदर हैं और किसी को सांस लेने में दिक्कत तो नहीं?",
+        "mr": "नमस्कार {name}, मी LifelineX इमर्जन्सीमधून बोलतेय। तुमच्या जवळ गंभीर वादळ आणि धोकादायक हवा आहे. तुम्ही सुरक्षित आत आहात का?",
+        "ta": "வணக்கம் {name}, நான் LifelineX அவசர மையத்திலிருந்து பேசுகிறேன். உங்கள் அருகே கடுமையான புயல் மற்றும் நச்சுக் காற்று உள்ளது. நீங்கள் பாதுகாப்பாக உள்ளே இருக்கிறீர்களா?",
+        "bn": "নমস্কার {name}, আমি LifelineX ইমার্জেন্সি থেকে বলছি। আপনার কাছে তীব্র ঝড় ও বিপজ্জনক ধোঁয়া আছে। আপনি কি নিরাপদে ভেতরে আছেন?",
     },
     "custom": {
-        "en": "Hey, stay on the line — this is LifelineX Emergency Dispatch calling for your local authorities. There's an active emergency warning right near you. Please tell me, are you safe right now?",
-        "es": "Quédate en la línea — habla LifelineX Emergencias de parte de las autoridades locales. Hay una alerta activa cerca de ti. Por favor dime, ¿estás a salvo ahora?",
-        "hi": "रुकिए, लाइन पर रहिए — मैं स्थानीय प्रशासन की ओर से LifelineX से बोल रही हूँ। आपके इलाके में अभी एक आपातकालीन चेतावनी जारी हुई है। प्लीज़ बताइए, क्या आप सुरक्षित हैं?",
-        "mr": "थांबा, लाईनवर रहा — मी स्थानिक प्रशासनाकडून LifelineX मधून बोलतेय. तुमच्या भागात आणीबाणीचा इशारा जारी झाला आहे. कृपया सांगा, तुम्ही सुरक्षित आहात का?",
-        "ta": "LifelineX கட்டுப்பாட்டு மையத்திலிருந்து அவசர அழைப்பு. உள்ளூர் நிர்வாகம் உங்கள் பகுதியில் அவசர எச்சரிக்கை விடுத்துள்ளது. நீங்கள் பாதுகாப்பாக உள்ளீர்களா?",
-        "bn": "LifelineX কন্ট্রোল রুম থেকে জরুরি কল। স্থানীয় প্রশাসন আপনার এলাকায় জরুরি সতর্কতা জারি করেছে। আপনি কি এখন নিরাপদে আছেন?",
+        "en": "Hello {name}, I am speaking from LifelineX Emergency. Your local authorities have issued an active warning near you. Please tell me, are you safe right now?",
+        "es": "Hola {name}, hablo de LifelineX Emergencias. Las autoridades locales emitieron una alerta activa cerca de ti. Por favor dime, ¿estás a salvo ahora?",
+        "hi": "नमस्ते {name}, मैं LifelineX इमरजेंसी से बोल रही हूँ। स्थानीय प्रशासन ने आपके इलाके में आपातकालीन चेतावनी जारी की है। प्लीज़ बताइए, क्या आप सुरक्षित हैं?",
+        "mr": "नमस्कार {name}, मी LifelineX इमर्जन्सीमधून बोलतेय। स्थानिक प्रशासनाने तुमच्या भागात आणीबाणीचा इशारा दिला आहे. कृपया सांगा, तुम्ही सुरक्षित आहात का?",
+        "ta": "வணக்கம் {name}, நான் LifelineX அவசர மையத்திலிருந்து பேசுகிறேன். உள்ளூர் நிர்வாகம் உங்கள் பகுதியில் அவசர எச்சரிக்கை விடுத்துள்ளது. நீங்கள் பாதுகாப்பாக உள்ளீர்களா?",
+        "bn": "নমস্কার {name}, আমি LifelineX ইমার্জেন্সি থেকে বলছি। স্থানীয় প্রশাসন আপনার এলাকায় জরুরি সতর্কতা জারি করেছে। আপনি কি নিরাপদে আছেন?",
     },
     "elderly": {
-        "en": "Hi there, this is a quick priority check-in from LifelineX Emergency Dispatch. I just want to make sure you're doing okay and have everything you need — are you safe right now?",
-        "es": "Hola, te hablo de LifelineX Emergencias solo para asegurarme de que estés bien y tengas lo que necesitas. ¿Te sientes bien y estás a salvo?",
-        "hi": "नमस्ते, मैं LifelineX नियंत्रण कक्ष से बस आपका हाल-चाल जानने के लिए कॉल कर रही हूँ। क्या आप अभी बिल्कुल सुरक्षित और ठीक हैं?",
-        "mr": "नमस्कार, मी LifelineX नियंत्रण कक्षातून तुमची विचारपूस करण्यासाठी कॉल करतेय. तुम्ही आत्ता सुरक्षित आणि ठीक आहात का?",
-        "ta": "இது LifelineX பாதுகாப்பு சரிபார்ப்பு அழைப்பு. நீங்கள் பாதுகாப்பாகவும் நலமாகவும் உள்ளீர்களா?",
-        "bn": "এটি LifelineX নিরাপত্তা যাচাই কল। আপনি কি এখন নিরাপদে ও সুস্থ আছেন?",
+        "en": "Hello {name}, I am speaking from LifelineX Emergency. I'm calling for a quick safety check to make sure you're doing okay. Are you safe right now?",
+        "es": "Hola {name}, hablo de LifelineX Emergencias para asegurarme de que estés bien y tengas lo que necesitas. ¿Estás a salvo?",
+        "hi": "नमस्ते {name}, मैं LifelineX इमरजेंसी से बस आपका हाल-चाल जानने के लिए कॉल कर रही हूँ। क्या आप अभी बिल्कुल सुरक्षित और ठीक हैं?",
+        "mr": "नमस्कार {name}, मी LifelineX इमर्जन्सीमधून तुमची विचारपूस करण्यासाठी कॉल करतेय. तुम्ही आत्ता सुरक्षित आणि ठीक आहात का?",
+        "ta": "வணக்கம் {name}, நான் LifelineX அவசர மையத்திலிருந்து உங்கள் நலனை விசாரிக்க அழைக்கிறேன். நீங்கள் பாதுகாப்பாகவும் நலமாகவும் உள்ளீர்களா?",
+        "bn": "নমস্কার {name}, আমি LifelineX ইমার্জেন্সি থেকে আপনার খোঁজ নিতে ফোন করেছি। আপনি কি এখন নিরাপদে ও সুস্থ আছেন?",
     },
 }
 
@@ -79,8 +79,19 @@ STATUS CLASSIFICATION RULES (CRITICAL):
 - "call_status": "help" — Use ONLY when the caller actually reports danger, threat, entrapment, rising water, smoke, fire, injury, medical distress, power failure with medical device, feeling dizzy/unwell, or explicitly asks for help/evacuation.
 - "call_status": "safe" — Use when the caller clearly confirms they (and those with them) are safe and do not need rescue.
 
-COMPLETION RULES:
-- Set "done": true ONLY when the caller clearly confirms safety ("safe") OR when you have collected critical rescue details (location/floor + headcount/injuries) OR turn >= 3.
+COMPLETION RULES & CLOSING SAFETY INSTRUCTIONS (CRITICAL):
+- Set "done": true ONLY when:
+  (a) the caller clearly confirms safety ("safe") — thank them briefly and remind them to stay alert and keep their phone charged, OR
+  (b) you have collected key rescue details (what happened + floor/location or headcount/injury) OR turn >= 3 during an active emergency ("help").
+- Whenever "done": true and "call_status": "help", your "reply" MUST feel like a real human dispatcher ending a crisis call properly — NEVER cut off abruptly or just say "logged". Always include ALL 3 in 2–3 natural spoken sentences:
+  1. Confirm help is actively being dispatched to their GPS location right now.
+  2. Give 1–2 concrete, life-saving instructions tailored directly to the hazard and what they said:
+     • Flood / rising water: Move to the highest floor or roof, stay out of moving water, keep away from electrical outlets/switches.
+     • Heatwave / dizziness: Move to cool shade or AC immediately, sit or lie down, sip cool water slowly, loosen tight clothing.
+     • Storm / smoke / poor air: Stay indoors away from windows, keep doors/windows shut, cover mouth and nose with a damp cloth if smoky.
+     • Gas leak / fire: Do NOT flip any light switches or use flames — evacuate outside immediately and wait in open air.
+     • Breathing distress / injury / medical emergency: Keep the person calm and sitting upright, stay with them, and unlock the front door if safe so paramedics can reach you fast.
+  3. Close warmly ("Stay safe and keep this line free — rescue is on the way.").
 - Otherwise set "done": false so the conversation stays live.
 
 Return ONLY valid JSON matching this exact schema:
@@ -113,23 +124,25 @@ def get_active_provider() -> Tuple[str, str]:
     return "fallback", "deterministic-local-rules"
 
 
-def get_opening_prompt(hazard: str, language: str = "en", custom_reason: str = "") -> str:
+def get_opening_prompt(hazard: str, language: str = "en", custom_reason: str = "", name: str = "") -> str:
     h = hazard if hazard in OPENING_PROMPTS else "flood"
     lang = language if language in SUPPORTED_LANGS else "en"
     reason = (custom_reason or "").strip()
+    display_name = (name or "").strip().split()[0] if (name or "").strip() else "there"
     if reason:
         if lang == "hi":
-            return f"LifelineX नियंत्रण कक्ष से ज़रूरी आपातकालीन कॉल। प्रशासन ने '{reason}' के लिए चेतावनी जारी की है। तुरंत बताएं — क्या आप सुरक्षित हैं और क्या आपको मदद चाहिए?"
+            return f"नमस्ते {display_name}, मैं LifelineX इमरजेंसी से बोल रही हूँ। स्थानीय प्रशासन ने '{reason}' के लिए चेतावनी जारी की है। प्लीज़ बताइए — क्या आप सुरक्षित हैं और क्या आपको मदद चाहिए?"
         if lang == "mr":
-            return f"LifelineX नियंत्रण कक्षातून तातडीचा कॉल। प्रशासनाने '{reason}' साठी आणीबाणीचा इशारा दिला आहे. ताबडतोब सांगा — तुम्ही सुरक्षित आहात का?"
+            return f"नमस्कार {display_name}, मी LifelineX इमर्जन्सीमधून बोलतेय। प्रशासनाने '{reason}' साठी आणीबाणीचा इशारा दिला आहे. कृपया सांगा — तुम्ही सुरक्षित आहात का?"
         if lang == "es":
-            return f"Alerta urgente de LifelineX Emergencias. Las autoridades locales emitieron una alerta por: {reason}. Confirme de inmediato: ¿está a salvo?"
+            return f"Hola {display_name}, hablo de LifelineX Emergencias. Las autoridades locales emitieron una alerta por: {reason}. Por favor dime, ¿estás a salvo?"
         if lang == "ta":
-            return f"LifelineX அவசர கட்டுப்பாட்டு மைய அழைப்பு. '{reason}' தொடர்பாக அவசர எச்சரிக்கை உள்ளது. நீங்கள் பாதுகாப்பாக உள்ளீர்களா?"
+            return f"வணக்கம் {display_name}, நான் LifelineX அவசர மையத்திலிருந்து பேசுகிறேன். '{reason}' தொடர்பாக அவசர எச்சரிக்கை உள்ளது. நீங்கள் பாதுகாப்பாக உள்ளீர்களா?"
         if lang == "bn":
-            return f"LifelineX জরুরি কন্ট্রোল রুম কল। '{reason}' সম্পর্কে জরুরি সতর্কতা জারি হয়েছে। এখনই জানান: আপনি কি নিরাপদে আছেন?"
-        return f"Hey, stay on the line — this is LifelineX Emergency Dispatch calling about: {reason}. Please tell me right away, are you safe?"
-    return OPENING_PROMPTS[h].get(lang, OPENING_PROMPTS[h]["en"])
+            return f"নমস্কার {display_name}, আমি LifelineX ইমার্জেন্সি থেকে বলছি। '{reason}' সম্পর্কে জরুরি সতর্কতা জারি হয়েছে। আপনি কি নিরাপদে আছেন?"
+        return f"Hello {display_name}, I am speaking from LifelineX Emergency. Local authorities have reported: {reason}. Please tell me right away, are you safe?"
+    template = OPENING_PROMPTS[h].get(lang, OPENING_PROMPTS[h]["en"])
+    return template.replace("{name}", display_name)
 
 
 def _extract_json(text: str) -> Dict[str, Any]:
@@ -183,7 +196,7 @@ async def _call_openai_compat(url: str, key: str, model: str, prompt_text: str) 
         ],
         "temperature": 0.2,
         "response_format": {"type": "json_object"},
-        "max_tokens": 260,
+        "max_tokens": 340,
     }
     if "groq.com" in url and "qwen" in model.lower():
         payload["reasoning_effort"] = "none"

@@ -6,6 +6,7 @@ Auto-routes to:
 Falls back cross-provider automatically if the primary provider fails or is missing a key.
 """
 
+import asyncio
 import os
 from typing import Optional, Tuple
 
@@ -130,22 +131,27 @@ async def synthesize_speech(
     pref = (provider or "auto").lower()
 
     if pref == "elevenlabs":
-        order = ["elevenlabs", "gnani"]
+        order = ["elevenlabs"]
     elif pref == "gnani":
         order = ["gnani", "elevenlabs"]
     elif lang in INDIC_LANGS:
         order = ["gnani", "elevenlabs"]
     else:
-        order = ["elevenlabs", "gnani"]
+        # Keep English & Spanish strictly on ElevenLabs Sarah (consistent single voice!)
+        order = ["elevenlabs"]
 
     last_err: Optional[Exception] = None
     for p in order:
-        try:
-            if p == "elevenlabs":
-                return await _synth_elevenlabs(cleaned, tone)
-            return await _synth_gnani(cleaned, lang)
-        except Exception as exc:
-            last_err = exc
-            continue
+        attempts = 2 if p == "elevenlabs" and lang not in INDIC_LANGS else 1
+        for attempt in range(attempts):
+            try:
+                if p == "elevenlabs":
+                    return await _synth_elevenlabs(cleaned, tone)
+                return await _synth_gnani(cleaned, lang)
+            except Exception as exc:
+                last_err = exc
+                if attempt + 1 < attempts:
+                    await asyncio.sleep(0.25)
+                continue
 
     raise RuntimeError(f"All TTS providers failed: {last_err}")

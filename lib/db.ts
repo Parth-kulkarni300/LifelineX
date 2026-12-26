@@ -333,36 +333,35 @@ export async function launchFirestoreCampaign(
   }
   await setDoc(doc(db, 'campaigns', campaignId), campaign)
 
-  // Fetch localized opening prompts per distinct language
-  const uniqueLangs = Array.from(new Set(citizens.map((c) => c.language || 'en')))
-  const openings: Record<string, string> = {}
-  await Promise.all(
-    uniqueLangs.map(async (lang) => {
+  // Fetch personalized opening prompt per citizen directly (zero placeholder risk!)
+  const callBatch = writeBatch(db)
+  const openingsByCitizen = await Promise.all(
+    citizens.map(async (citizen) => {
+      const lang = citizen.language || 'en'
+      const firstName = (citizen.name || '').trim().split(/\s+/)[0] || 'there'
       try {
-        const qs = new URLSearchParams({ hazard, language: lang })
+        const qs = new URLSearchParams({ hazard, language: lang, name: firstName })
         if (customReason) qs.set('reason', customReason)
         const res = await fetch(`/api/ai/opening?${qs.toString()}`)
         if (res.ok) {
           const j = await res.json()
-          openings[lang] = j.opening_prompt
+          if (j.opening_prompt) return String(j.opening_prompt).replace(/\{name\}/gi, firstName)
         }
       } catch {
         // fallback below
       }
-      if (!openings[lang]) {
-        openings[lang] = customReason
-          ? `This is LifelineX Emergency Check-In. Local authorities issued an alert regarding: ${customReason}. Are you safe right now?`
-          : `This is LifelineX Safety Check-In for ${hazard}. Are you safe right now?`
-      }
+      return customReason
+        ? `Hello ${firstName}, I am speaking from LifelineX Emergency. Local authorities have reported: ${customReason}. Please tell me right away, are you safe?`
+        : `Hello ${firstName}, I am speaking from LifelineX Emergency. We have an active ${hazard} alert in your area. Please tell me, are you safe right now?`
     })
   )
 
-  const callBatch = writeBatch(db)
-  for (const citizen of citizens) {
+  for (let i = 0; i < citizens.length; i++) {
+    const citizen = citizens[i]
     const distKm = haversineKm(centerLat, centerLon, citizen.lat, citizen.lon)
     const inZone = distKm <= radiusKm
     const bearing = compassBearing(centerLat, centerLon, citizen.lat, citizen.lon)
-    const opening = openings[citizen.language || 'en']
+    const opening = openingsByCitizen[i]
 
     const callDoc: CallDoc = {
       id: citizen.uid,

@@ -38,10 +38,15 @@ function pickBestVoice(locale: string): SpeechSynthesisVoice | null {
   const prefix = locale.split('-')[0].toLowerCase()
   const matching = voices.filter((v) => v.lang.toLowerCase().startsWith(prefix))
   const pool = matching.length ? matching : voices
-  const preferred = pool.find((v) =>
-    /natural|neural|google|microsoft|samantha|aria|jenny|ava|swara/i.test(v.name)
+  // Never fall back to male voices (e.g. Microsoft David / Mark) — keep consistent female operator voice!
+  const femalePool = pool.filter(
+    (v) => !/\b(david|mark|george|guy|richard|james|daniel|ravi|hemant|prabhat|male|man)\b/i.test(v.name)
   )
-  return preferred || pool[0] || null
+  const candidates = femalePool.length ? femalePool : pool
+  const preferred = candidates.find((v) =>
+    /samantha|aria|jenny|ava|zira|hazel|susan|heera|swara|female|google uk english female/i.test(v.name)
+  )
+  return preferred || candidates[0] || null
 }
 
 function formatCallTime(sec: number): string {
@@ -97,11 +102,18 @@ export function VoiceCallModal({
   lang: SupportedLang
   onClose: () => void
 }) {
+  const firstName = (call.name || '').trim().split(/\s+/)[0] || 'there'
+  const safeOpening = (call.openingPrompt || '')
+    .replace(/\{name\}/gi, firstName)
+    .replace(/^(Hello|Hola|नमस्ते|नमस्कार|வணக்கம்|নমস্কার)\s+there,/i, `$1 ${firstName},`)
+
   const [stage, setStage] = useState<'ringing' | 'connected' | 'ended'>('ringing')
   const [secondsLeft, setSecondsLeft] = useState(30)
   const [callSeconds, setCallSeconds] = useState(0)
   const [messages, setMessages] = useState<CallMessage[]>(
-    call.history?.length ? call.history : [{ role: 'ai', text: call.openingPrompt, timestamp: new Date().toISOString() }]
+    call.history?.length
+      ? call.history.map((m, i) => (i === 0 && m.role === 'ai' ? { ...m, text: safeOpening } : m))
+      : [{ role: 'ai', text: safeOpening, timestamp: new Date().toISOString() }]
   )
   const [input, setInput] = useState('')
   const [liveHearing, setLiveHearing] = useState('')
@@ -115,7 +127,7 @@ export function VoiceCallModal({
   const [lastCallStatus, setLastCallStatus] = useState<'calling' | 'help' | 'safe'>('calling')
   const [endedReason, setEndedReason] = useState<'escalated' | 'completed'>('escalated')
   const [voiceEngine, setVoiceEngine] = useState<string>('')
-  const [lastSpoken, setLastSpoken] = useState<string>(call.openingPrompt)
+  const [lastSpoken, setLastSpoken] = useState<string>(safeOpening)
 
   const recRef = useRef<SpeechRecLike | null>(null)
   const audioRef = useRef<HTMLAudioElement | null>(null)
@@ -132,6 +144,7 @@ export function VoiceCallModal({
   const messagesRef = useRef(messages)
   const sendingRef = useRef(sending)
   const unmountedRef = useRef(false)
+  const autoCloseTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const autoListenTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
 
   stageRef.current = stage
@@ -147,6 +160,10 @@ export function VoiceCallModal({
     if (autoListenTimerRef.current) {
       clearTimeout(autoListenTimerRef.current)
       autoListenTimerRef.current = null
+    }
+    if (autoCloseTimerRef.current) {
+      clearTimeout(autoCloseTimerRef.current)
+      autoCloseTimerRef.current = null
     }
   }
 
@@ -199,12 +216,12 @@ export function VoiceCallModal({
 
   // Prefetch the opening Sarah/Shivani neural voice audio while ringing so Answer plays INSTANTLY
   useEffect(() => {
-    if (!call.openingPrompt?.trim()) return
+    if (!safeOpening.trim()) return
     const ctrl = new AbortController()
     openingPrefetchRef.current = fetch('/api/tts', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ text: call.openingPrompt, language: lang, tone: 'urgent', provider: 'auto' }),
+      body: JSON.stringify({ text: safeOpening, language: lang, tone: 'urgent', provider: 'auto' }),
       signal: ctrl.signal,
     })
       .then(async (r) => {
@@ -217,7 +234,7 @@ export function VoiceCallModal({
     return () => {
       ctrl.abort()
     }
-  }, [call.openingPrompt, lang])
+  }, [safeOpening, lang])
 
   // Call duration timer while connected
   useEffect(() => {
@@ -269,10 +286,25 @@ export function VoiceCallModal({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
+  const handleAfterDispatcherSpoke = () => {
+    if (unmountedRef.current || stageRef.current !== 'connected') return
+    if (doneRef.current) {
+      // ONLY end the call AFTER Sarah finishes speaking her full safety instructions!
+      autoCloseTimerRef.current = setTimeout(() => {
+        if (!unmountedRef.current && stageRef.current === 'connected') {
+          setEndedReason('completed')
+          setStage('ended')
+        }
+      }, 1200)
+      return
+    }
+    scheduleAutoListen()
+  }
+
   const speakBrowserFallback = (text: string, onStart?: () => void) => {
     onStart?.()
     if (mutedRef.current || typeof window === 'undefined' || !('speechSynthesis' in window)) {
-      scheduleAutoListen()
+      handleAfterDispatcherSpoke()
       return
     }
     try {
@@ -282,23 +314,23 @@ export function VoiceCallModal({
       utter.lang = locale
       const voice = pickBestVoice(locale)
       if (voice) utter.voice = voice
-      utter.rate = 1.03
-      utter.pitch = 0.98
+      utter.rate = 1.0
+      utter.pitch = 1.06
       utter.onstart = () => setSpeaking(true)
       utter.onend = () => {
         setSpeaking(false)
-        scheduleAutoListen()
+        handleAfterDispatcherSpoke()
       }
       utter.onerror = () => {
         setSpeaking(false)
-        scheduleAutoListen()
+        handleAfterDispatcherSpoke()
       }
       setVoiceEngine('Browser backup')
       setSpeaking(true)
       window.speechSynthesis.speak(utter)
     } catch {
       setSpeaking(false)
-      scheduleAutoListen()
+      handleAfterDispatcherSpoke()
     }
   }
 
@@ -314,7 +346,7 @@ export function VoiceCallModal({
         URL.revokeObjectURL(url)
         audioUrlRef.current = null
       }
-      scheduleAutoListen()
+      handleAfterDispatcherSpoke()
     }
     audio.onerror = () => {
       setSpeaking(false)
@@ -416,7 +448,7 @@ export function VoiceCallModal({
   const handleAnswer = async () => {
     setStage('connected')
     stageRef.current = 'connected'
-    setLastSpoken(call.openingPrompt)
+    setLastSpoken(safeOpening)
     if (mutedRef.current) {
       scheduleAutoListen()
       return
@@ -425,13 +457,13 @@ export function VoiceCallModal({
     try {
       const prefetched = openingPrefetchRef.current ? await openingPrefetchRef.current : null
       if (prefetched?.blob) {
-        await playAudioBlob(prefetched.blob, prefetched.provider, call.openingPrompt)
+        await playAudioBlob(prefetched.blob, prefetched.provider, safeOpening)
         return
       }
     } catch {
       // fall through to live fetch
     }
-    void speakText(call.openingPrompt, 'urgent')
+    void speakText(safeOpening, 'urgent')
   }
 
   const handleDecline = async () => {

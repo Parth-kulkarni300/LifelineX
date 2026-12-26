@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import { signOut } from 'firebase/auth'
 import {
+  Activity,
   ArrowRight,
   BellRing,
   CheckCircle2,
@@ -16,7 +17,6 @@ import {
   Menu,
   Save,
   Settings,
-  ShieldAlert,
   ShieldCheck,
   Siren,
   Sun,
@@ -97,6 +97,9 @@ export function CitizenDashboard({
 
   const cityShort = (profile.city || profile.cityDisplay.split(',')[0]).replace(/-/g, ' ')
   const cityTitle = cityShort.replace(/\b\w/g, (ch) => ch.toUpperCase())
+  const hourNow = new Date().getHours()
+  const greeting = hourNow < 12 ? 'Good morning' : hourNow < 17 ? 'Good afternoon' : 'Good evening'
+  const citizenName = (profile.name || 'Citizen').trim()
 
   useEffect(() => {
     setSosActive(Boolean(profile.sosActive))
@@ -249,17 +252,19 @@ export function CitizenDashboard({
 
   const renderSidebar = () => (
     <div className="flex h-full flex-col bg-white">
-      {/* Brand with crisp red-outlined shield */}
+      {/* Brand matching solid red LifelineX pulse logo */}
       <div className="px-5 pb-4 pt-5">
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-2.5">
-            <span className="grid h-9 w-9 shrink-0 place-items-center rounded-xl border border-rose-200 bg-rose-50/70 text-[#dc2626]">
-              <ShieldAlert className="h-5 w-5" />
+            <span className="grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-[#dc2626] text-white shadow-sm shadow-red-600/25">
+              <Activity className="h-5 w-5" />
             </span>
             <div className="leading-tight">
-              <div className="text-[16px] font-bold tracking-tight text-slate-900">LifelineX</div>
+              <div className="text-[17px] font-extrabold tracking-tight text-slate-950">
+                Lifeline<span className="text-[#dc2626]">X</span>
+              </div>
               <div className="text-[9.5px] font-semibold uppercase tracking-[0.09em] text-slate-500">
-                Citizen Safety // {cityTitle}
+                Citizen Safety · {cityTitle}
               </div>
             </div>
           </div>
@@ -362,10 +367,13 @@ export function CitizenDashboard({
             >
               <Menu className="h-4 w-4" />
             </button>
-            <MapPin className="h-4 w-4 shrink-0 text-slate-500" />
             <div className="truncate leading-tight">
-              <div className="text-[13px] font-bold text-slate-900">{profile.cityDisplay}</div>
-              <div className="text-[10.5px] font-semibold text-emerald-600">Verified GPS</div>
+              <div className="text-[14px] font-bold text-slate-900">
+                {greeting}, {citizenName}
+              </div>
+              <div className="text-[10.5px] font-semibold text-emerald-600">
+                Live GPS active · {cityTitle}
+              </div>
             </div>
           </div>
 
@@ -461,14 +469,6 @@ export function CitizenDashboard({
                       </p>
                     </div>
                   </div>
-                  <button
-                    type="button"
-                    onClick={handleQuickSafe}
-                    className="cursor-pointer rounded-lg bg-[#10b981] px-4 py-2 text-xs font-bold text-white shadow-sm shadow-emerald-600/20 transition hover:bg-emerald-600"
-                  >
-                    <CheckCircle2 className="mr-1.5 inline h-3.5 w-3.5" />
-                    {safeToast ? 'Checked In' : 'Check In as Safe'}
-                  </button>
                 </section>
               )}
 
