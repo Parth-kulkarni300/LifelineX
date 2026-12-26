@@ -261,3 +261,275 @@ input[type='range'].radius-slider::-moz-range-thumb {
 .custom-scroll::-webkit-scrollbar-thumb:hover {
   background: rgba(71, 85, 105, 0.7);
 }
+
+/* Landing page smooth daylight motion */
+@keyframes radarExpand {
+  0% {
+    transform: translate(-50%, -50%) scale(0.55);
+    opacity: 0.55;
+  }
+  70% {
+    opacity: 0.16;
+  }
+  100% {
+    transform: translate(-50%, -50%) scale(1.45);
+    opacity: 0;
+  }
+}
+
+@keyframes floatAlt {
+  0%,
+  100% {
+    transform: translateY(0px);
+  }
+  50% {
+    transform: translateY(7px);
+  }
+}
+
+@keyframes progressDrain {
+  from {
+    transform: scaleX(0);
+  }
+  to {
+    transform: scaleX(1);
+  }
+}
+
+@keyframes ambientDrift {
+  0%,
+  100% {
+    transform: translate(0px, 0px) scale(1);
+  }
+  50% {
+    transform: translate(18px, -14px) scale(1.06);
+  }
+}
+
+.anim-radar-ring {
+  animation: radarExpand 4.2s cubic-bezier(0.16, 1, 0.3, 1) infinite;
+}
+
+.anim-float-alt {
+  animation: floatAlt 5.8s ease-in-out infinite;
+}
+
+.anim-progress-fill {
+  transform-origin: left center;
+  animation: progressDrain 4.8s linear forwards;
+}
+
+.anim-ambient {
+  animation: ambientDrift 11s ease-in-out infinite;
+}
+
+@keyframes ctaSheen {
+  0% {
+    transform: translateX(-120%) skewX(-18deg);
+  }
+  100% {
+    transform: translateX(240%) skewX(-18deg);
+  }
+}
+
+.cta-sheen {
+  position: relative;
+  overflow: hidden;
+}
+
+.cta-sheen::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  width: 45%;
+  background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.28), transparent);
+  transform: translateX(-120%) skewX(-18deg);
+  pointer-events: none;
+}
+
+.cta-sheen:hover::after {
+  animation: ctaSheen 0.75s ease forwards;
+}
+
+@keyframes scaleBarIn {
+  from {
+    transform: scaleX(0);
+  }
+  to {
+    transform: scaleX(1);
+  }
+}
+
+.anim-bar-in {
+  transform-origin: left center;
+  animation: scaleBarIn 0.65s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+@keyframes dashFlow {
+  to {
+    stroke-dashoffset: -28;
+  }
+}
+
+.anim-dash-flow {
+  stroke-dasharray: 5 5;
+  animation: dashFlow 1.6s linear infinite;
+}
+
+@keyframes pingSoft {
+  0% {
+    transform: scale(0.9);
+    opacity: 0.7;
+  }
+  100% {
+    transform: scale(2.35);
+    opacity: 0;
+  }
+}
+
+.anim-ping-soft {
+  transform-origin: center;
+  animation: pingSoft 2.4s cubic-bezier(0, 0, 0.2, 1) infinite;
+}
+
+@keyframes gentleFadeUp {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.anim-fade-up {
+  animation: gentleFadeUp 0.48s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+/* Reference-inspired landing animations: phone ring, underline draw, subtle float */
+@keyframes phoneRing {
+  0%, 60%, 100% {
+    transform: rotate(0deg);
+  }
+  65% {
+    transform: rotate(12deg);
+  }
+  70% {
+    transform: rotate(-10deg);
+  }
+  75% {
+    transform: rotate(9deg);
+  }
+  80% {
+    transform: rotate(-6deg);
+  }
+  85% {
+    transform: rotate(3deg);
+  }
+}
+
+@keyframes underlineDraw {
+  from {
+    stroke-dashoffset: 320;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+@keyframes heroTextIn {
+  from {
+    opacity: 0;
+    transform: translateY(18px);
+    filter: blur(4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+    filter: blur(0);
+  }
+}
+
+@keyframes arrowPulse {
+  0%, 100% {
+    transform: translateX(0);
+    opacity: 0.55;
+  }
+  50% {
+    transform: translateX(4px);
+    opacity: 1;
+  }
+}
+
+.anim-phone-ring {
+  transform-origin: 50% 45%;
+  animation: phoneRing 2.8s ease-in-out infinite;
+}
+
+.anim-underline-draw {
+  stroke-dasharray: 320;
+  stroke-dashoffset: 320;
+  animation: underlineDraw 1.05s cubic-bezier(0.22, 1, 0.36, 1) 0.35s forwards;
+}
+
+.anim-hero-text {
+  animation: heroTextIn 0.72s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.anim-arrow-pulse {
+  animation: arrowPulse 1.8s ease-in-out infinite;
+}
+
+.portal-card-citizen {
+  transition: transform 0.28s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.28s ease, border-color 0.28s ease;
+}
+
+.portal-card-citizen:hover {
+  transform: translateY(-6px);
+  box-shadow: 0 26px 56px -18px rgba(5, 150, 105, 0.28), 0 8px 20px -8px rgba(15, 23, 42, 0.08);
+  border-color: rgba(16, 185, 129, 0.45);
+}
+
+.portal-card-authority {
+  transition: transform 0.28s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.28s ease, border-color 0.28s ease;
+}
+
+.portal-card-authority:hover {
+  transform: translateY(-6px);
+  box-shadow: 0 26px 56px -18px rgba(220, 38, 38, 0.26), 0 8px 20px -8px rgba(15, 23, 42, 0.08);
+  border-color: rgba(239, 68, 68, 0.45);
+}
+
+@keyframes textShimmer {
+  0% {
+    background-position: 0% 50%;
+  }
+  50% {
+    background-position: 100% 50%;
+  }
+  100% {
+    background-position: 0% 50%;
+  }
+}
+
+.anim-text-shimmer {
+  background-size: 220% auto;
+  animation: heroTextIn 0.78s cubic-bezier(0.16, 1, 0.3, 1) 0.14s both, textShimmer 5.5s ease-in-out infinite;
+}
+
+@keyframes wordSlideUp {
+  0% {
+    opacity: 0;
+    transform: translateY(20px);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.anim-word-up {
+  display: inline-block;
+  animation: wordSlideUp 0.65s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
