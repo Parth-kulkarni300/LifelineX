@@ -806,14 +806,10 @@ export function CommandCenter({ profile }: { profile: UserProfile }) {
                     <span className="font-mono text-[10px] font-semibold uppercase text-slate-500">{call.language}</span>
                   </div>
 
-                  {(call.priorityQuote || call.englishTranslation) && (
-                    <p className="mt-2 rounded-lg bg-red-50/70 px-3 py-2 text-xs italic text-slate-800 ring-1 ring-red-100">
-                      &ldquo;{call.priorityQuote || call.englishTranslation}&rdquo;
+                  {(call.triage?.reasoning || call.priorityQuote || call.englishTranslation) && (
+                    <p className="mt-2 rounded-lg bg-red-50/70 px-3 py-2 text-xs leading-relaxed text-slate-800 ring-1 ring-red-100">
+                      {call.triage?.reasoning || call.priorityQuote || call.englishTranslation}
                     </p>
-                  )}
-
-                  {call.triage?.reasoning && (
-                    <p className="mt-1.5 text-[11px] leading-relaxed text-slate-600">{call.triage.reasoning}</p>
                   )}
 
                   <div className="mt-3 flex gap-1.5">
@@ -1023,15 +1019,12 @@ export function CommandCenter({ profile }: { profile: UserProfile }) {
                   </div>
                 )}
 
-                {/* Report quote & reasoning */}
-                {(dispatchInfo.note || dispatchInfo.reasoning) && (
+                {/* Triage summary (or SOS note fallback) */}
+                {(dispatchInfo.reasoning || dispatchInfo.note) && (
                   <div className="rounded-xl border border-red-100 bg-red-50/50 px-3.5 py-2.5">
-                    {dispatchInfo.note && (
-                      <p className="text-xs font-medium italic text-slate-900">&ldquo;{dispatchInfo.note}&rdquo;</p>
-                    )}
-                    {dispatchInfo.reasoning && (
-                      <p className="mt-1 text-[11px] leading-relaxed text-slate-600">{dispatchInfo.reasoning}</p>
-                    )}
+                    <p className="text-xs font-medium leading-relaxed text-slate-900">
+                      {dispatchInfo.reasoning || dispatchInfo.note}
+                    </p>
                   </div>
                 )}
 
