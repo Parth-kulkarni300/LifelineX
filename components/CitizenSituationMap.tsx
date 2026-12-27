@@ -26,6 +26,10 @@ export function CitizenSituationMap({
   const mapRef = useRef<LeafletMap | null>(null)
   const layerRef = useRef<LayerGroup | null>(null)
   const [mapReady, setMapReady] = useState(false)
+  const coordsRef = useRef({ lat: userLat, lon: userLon })
+  const hasCampaignRef = useRef(Boolean(campaign))
+  coordsRef.current = { lat: userLat, lon: userLon }
+  hasCampaignRef.current = Boolean(campaign)
 
   useEffect(() => {
     let active = true
@@ -59,12 +63,33 @@ export function CitizenSituationMap({
         mapRef.current.invalidateSize()
         mapRef.current.setView([userLat, userLon], 14, { animate: false })
       }, 150)
+
+      // Keep blue pin properly centered when mobile viewport/address bar resizes
+      let lastW = containerRef.current.clientWidth
+      let lastH = containerRef.current.clientHeight
+      const ro = new ResizeObserver(() => {
+        if (!mapRef.current || !containerRef.current) return
+        const w = containerRef.current.clientWidth
+        const h = containerRef.current.clientHeight
+        mapRef.current.invalidateSize({ animate: false })
+        if (!hasCampaignRef.current && (Math.abs(w - lastW) > 40 || Math.abs(h - lastH) > 40)) {
+          const { lat, lon } = coordsRef.current
+          if (Number.isFinite(lat) && Number.isFinite(lon)) {
+            mapRef.current.setView([lat, lon], 14, { animate: false })
+          }
+        }
+        lastW = w
+        lastH = h
+      })
+      ro.observe(containerRef.current)
+      ;(map as unknown as { _lxRo?: ResizeObserver })._lxRo = ro
     }
     init()
 
     return () => {
       active = false
       if (mapRef.current) {
+        ;(mapRef.current as unknown as { _lxRo?: ResizeObserver })._lxRo?.disconnect()
         mapRef.current.remove()
         mapRef.current = null
         layerRef.current = null
@@ -180,8 +205,8 @@ export function CitizenSituationMap({
   }, [mapReady, userLat, userLon, userAreaLabel, campaign, sosActive])
 
   return (
-    <div className="relative h-full w-full overflow-hidden rounded-xl border border-slate-200 bg-white shadow-[0_1px_3px_rgba(15,23,42,0.05)]">
-      <div ref={containerRef} className="h-full min-h-[430px] w-full" />
+    <div className="relative isolate z-0 h-full w-full overflow-hidden rounded-xl border border-slate-200 bg-white shadow-[0_1px_3px_rgba(15,23,42,0.05)]">
+      <div ref={containerRef} className="h-full min-h-[320px] w-full sm:min-h-[420px]" />
       <div className="pointer-events-none absolute bottom-3.5 left-3.5 z-[700] inline-flex items-center gap-2 rounded-lg border border-slate-200/90 bg-white/95 px-3 py-1.5 shadow-sm backdrop-blur-xs">
         <MapIcon className="h-3.5 w-3.5 text-slate-600" />
         <span className="text-[11px] font-semibold text-slate-800">

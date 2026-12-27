@@ -82,7 +82,10 @@ export function CommandCenter({ profile }: { profile: UserProfile }) {
   const [leftOpen, setLeftOpen] = useState(true)
   const [rightOpen, setRightOpen] = useState(true)
   useEffect(() => {
-    if (window.innerWidth < 768) setRightOpen(false)
+    if (window.innerWidth < 768) {
+      setLeftOpen(false)
+      setRightOpen(false)
+    }
   }, [])
   const [feedback, setFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(null)
 
@@ -263,9 +266,9 @@ export function CommandCenter({ profile }: { profile: UserProfile }) {
   }
 
   return (
-    <div className="relative flex h-screen w-screen flex-col overflow-hidden bg-slate-100">
+    <div className="relative flex h-[100dvh] w-screen flex-col overflow-hidden bg-slate-100">
       {/* FULL-SPREAD OPENSTREETMAP FILLING 100% OF VIEWPORT */}
-      <div className="absolute inset-0 z-0">
+      <div className="absolute inset-0 isolate z-0 [&_.leaflet-bottom.leaflet-right]:bottom-[74px] md:[&_.leaflet-bottom.leaflet-right]:bottom-0">
         <LeafletZoneMap
           centerLat={targetLat}
           centerLon={targetLon}
@@ -289,7 +292,7 @@ export function CommandCenter({ profile }: { profile: UserProfile }) {
       </div>
 
       {/* PANEL 1: TOP FROSTED GLASS BAR */}
-      <header className="glass-panel relative z-30 mx-3 mt-3 flex h-14 shrink-0 items-center justify-between gap-3 rounded-2xl px-4">
+      <header className="glass-panel relative z-30 mx-2.5 mt-2.5 flex h-13 shrink-0 items-center justify-between gap-2 rounded-2xl px-3 sm:mx-3 sm:mt-3 sm:h-14 sm:gap-3 sm:px-4">
         <div className="flex min-w-0 items-center gap-3">
           <div className="flex items-center gap-2">
             <span className="grid h-8 w-8 shrink-0 place-items-center rounded-lg bg-[#dc2626] text-white shadow-sm shadow-red-600/30">
@@ -358,10 +361,10 @@ export function CommandCenter({ profile }: { profile: UserProfile }) {
       </header>
 
       {/* FLOATING MIDDLE WORKSPACE: LEFT GLASS + OPEN CENTER MAP + RIGHT GLASS */}
-      <div className="pointer-events-none relative z-20 flex min-h-0 flex-1 items-stretch justify-between gap-3 p-3">
+      <div className="pointer-events-none relative z-20 flex min-h-0 flex-1 items-stretch justify-between gap-2 p-2.5 sm:gap-3 sm:p-3">
         {/* PANEL 2: LEFT FLOATING GLASS SIDEBAR (COLLAPSIBLE + VISIBLE SCROLLBAR) */}
         {leftOpen ? (
-          <aside className="glass-panel custom-scroll pointer-events-auto flex w-[260px] max-w-full shrink-0 flex-col lg:w-[305px] rounded-2xl p-4 transition-all">
+          <aside className="glass-panel custom-scroll pointer-events-auto absolute inset-y-2.5 left-2.5 right-2.5 z-40 flex max-w-[340px] flex-col rounded-2xl p-4 transition-all md:static md:inset-auto md:z-auto md:w-[260px] md:max-w-full md:shrink-0 lg:w-[305px]">
             <div className="mb-3 flex items-center justify-between border-b border-slate-200/80 pb-2.5">
               <h2 className="text-[11px] font-extrabold uppercase tracking-[0.12em] text-slate-900">
                 Hazard Response Controls
@@ -575,7 +578,7 @@ export function CommandCenter({ profile }: { profile: UserProfile }) {
           </div>
         </aside>
         ) : (
-          <div className="pointer-events-auto flex shrink-0 items-start">
+          <div className={`pointer-events-auto flex shrink-0 items-start ${rightOpen ? 'hidden md:flex' : ''}`}>
             <button
               type="button"
               onClick={() => {
@@ -671,7 +674,7 @@ export function CommandCenter({ profile }: { profile: UserProfile }) {
 
         {/* PANEL 3: RIGHT FLOATING GLASS SIDEBAR (COLLAPSIBLE, DANGER ONLY!) */}
         {rightOpen ? (
-          <aside className="glass-panel pointer-events-auto ml-auto flex w-[260px] max-w-full shrink-0 flex-col overflow-hidden rounded-2xl lg:w-[325px]">
+          <aside className="glass-panel pointer-events-auto absolute inset-y-2.5 right-2.5 z-40 ml-auto flex w-[calc(100%-20px)] max-w-[340px] flex-col overflow-hidden rounded-2xl md:static md:inset-auto md:z-auto md:w-[260px] md:max-w-full md:shrink-0 lg:w-[325px]">
             <div className="flex shrink-0 items-center justify-between border-b border-slate-200/80 px-4 py-3.5">
               <div className="flex items-center gap-2">
                 <button
@@ -864,7 +867,7 @@ export function CommandCenter({ profile }: { profile: UserProfile }) {
           </div>
         </aside>
         ) : (
-          <div className="pointer-events-auto ml-auto flex shrink-0 items-start">
+          <div className={`pointer-events-auto ml-auto flex shrink-0 items-start ${leftOpen ? 'hidden md:flex' : ''}`}>
             <button
               type="button"
               onClick={() => {
@@ -885,6 +888,39 @@ export function CommandCenter({ profile }: { profile: UserProfile }) {
           </div>
         )}
       </div>
+
+      {/* COMPACT MOBILE OPEN-METEO STRIP (visible only on < md when both drawers are closed) */}
+      {!leftOpen && !rightOpen && (
+        <div className="pointer-events-none relative z-20 px-2.5 pb-2.5 md:hidden">
+          <div className="glass-panel pointer-events-auto flex items-center justify-between gap-2 rounded-2xl px-3.5 py-2.5">
+            {hazards ? (
+              <>
+                <div className="flex flex-col leading-tight">
+                  <span className="text-[9px] font-bold uppercase tracking-wider text-slate-500">AQI</span>
+                  <span className="font-mono text-sm font-extrabold text-slate-900 tabular-nums">{hazards.air_quality.us_aqi}</span>
+                </div>
+                <span className="h-6 w-px bg-slate-200/80" />
+                <div className="flex flex-col leading-tight">
+                  <span className="text-[9px] font-bold uppercase tracking-wider text-slate-500">Feels</span>
+                  <span className="font-mono text-sm font-extrabold text-slate-900 tabular-nums">{hazards.weather.apparent_temperature_c}°C</span>
+                </div>
+                <span className="h-6 w-px bg-slate-200/80" />
+                <div className="flex flex-col leading-tight">
+                  <span className="text-[9px] font-bold uppercase tracking-wider text-slate-500">Rain</span>
+                  <span className="font-mono text-sm font-extrabold text-slate-900 tabular-nums">{hazards.weather.precipitation_mm}<span className="text-[10px] font-semibold text-slate-500">mm</span></span>
+                </div>
+                <span className="h-6 w-px bg-slate-200/80" />
+                <div className="flex flex-col leading-tight">
+                  <span className="text-[9px] font-bold uppercase tracking-wider text-slate-500">Risk</span>
+                  <span className={`font-mono text-sm font-extrabold tabular-nums ${weatherAdvisory ? 'text-red-600' : 'text-emerald-700'}`}>{hazards.overall_score}%</span>
+                </div>
+              </>
+            ) : (
+              <span className="text-[11px] font-medium text-slate-600">Loading live Open-Meteo telemetry…</span>
+            )}
+          </div>
+        </div>
+      )}
 
       {/* COMPACT DISPATCH / LOCATE BRIEF MODAL */}
       {dispatchInfo && (() => {

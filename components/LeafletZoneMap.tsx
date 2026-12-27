@@ -243,7 +243,7 @@ export function LeafletZoneMap({
           {centerLat.toFixed(4)}, {centerLon.toFixed(4)}
         </span>
       </div>
-      <div className="relative flex-1">
+      <div className="relative isolate z-0 flex-1">
         <div ref={containerRef} className={`${heightClass} w-full`} />
         {areaBadge && (
           <div className="pointer-events-none absolute bottom-3 left-3 z-[400] inline-flex items-center gap-1.5 rounded-md border border-slate-200/90 bg-white/95 px-2.5 py-1 text-xs font-medium text-slate-800 shadow-xs backdrop-blur-xs">

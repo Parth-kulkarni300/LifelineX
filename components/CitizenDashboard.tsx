@@ -402,17 +402,17 @@ export function CitizenDashboard({
   )
 
   return (
-    <div className="flex h-screen w-screen overflow-hidden bg-[#f7f9fc]">
+    <div className="flex h-[100dvh] w-screen overflow-hidden bg-[#f7f9fc]">
       {/* Left Sidebar */}
       <aside className="hidden h-full w-[228px] shrink-0 border-r border-slate-200/80 bg-white lg:block">
         {renderSidebar()}
       </aside>
 
-      {/* Mobile Drawer */}
+      {/* Mobile Drawer — high z-index so Leaflet map NEVER bleeds over it */}
       {mobileOpen && (
-        <div className="fixed inset-0 z-50 flex lg:hidden">
-          <div className="fixed inset-0 bg-slate-900/35" onClick={() => setMobileOpen(false)} />
-          <aside className="relative z-10 h-full w-[228px] border-r border-slate-200 bg-white shadow-xl">
+        <div className="fixed inset-0 z-[900] flex h-[100dvh] lg:hidden">
+          <div className="fixed inset-0 bg-slate-900/45 backdrop-blur-[2px]" onClick={() => setMobileOpen(false)} />
+          <aside className="relative z-10 h-full w-[240px] max-w-[82vw] overflow-y-auto border-r border-slate-200 bg-white shadow-2xl">
             {renderSidebar()}
           </aside>
         </div>
@@ -421,34 +421,36 @@ export function CitizenDashboard({
       {/* Main Column */}
       <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
         {/* Clean Slim Top Bar */}
-        <header className="flex h-14 shrink-0 items-center justify-between gap-3 border-b border-slate-200/80 bg-white px-5">
+        <header className="flex h-14 shrink-0 items-center justify-between gap-2 border-b border-slate-200/80 bg-white px-3.5 sm:gap-3 sm:px-5">
           <div className="flex min-w-0 items-center gap-2.5">
             <button
               type="button"
               onClick={() => setMobileOpen(true)}
-              className="grid h-8 w-8 cursor-pointer place-items-center rounded-lg border border-slate-200 text-slate-600 lg:hidden"
+              className="grid h-8 w-8 shrink-0 cursor-pointer place-items-center rounded-lg border border-slate-200 text-slate-600 lg:hidden"
             >
               <Menu className="h-4 w-4" />
             </button>
-            <div className="truncate leading-tight">
-              <div className="text-[14px] font-bold text-slate-900">
+            <div className="min-w-0 truncate leading-tight">
+              <div className="truncate text-[13.5px] font-bold text-slate-900 sm:text-[14px]">
                 {greeting}, {citizenName}
               </div>
-              <div className="text-[10.5px] font-semibold text-emerald-600">
+              <div className="truncate text-[10.5px] font-semibold text-emerald-600">
                 Live GPS active · {cityTitle}
               </div>
             </div>
           </div>
 
-          <div className="flex shrink-0 items-center gap-2.5">
+          <div className="flex shrink-0 items-center gap-1.5 sm:gap-2.5">
             {notifPerm === 'default' && (
               <button
                 type="button"
                 onClick={() => void enableCallNotifications()}
-                className="hidden cursor-pointer items-center gap-1.5 rounded-full border border-amber-300 bg-amber-50 px-3 py-1 text-[11px] font-bold text-amber-800 transition hover:bg-amber-100 sm:inline-flex"
+                className="inline-flex cursor-pointer items-center gap-1 rounded-full border border-amber-300 bg-amber-50 px-2.5 py-1 text-[11px] font-bold text-amber-800 transition hover:bg-amber-100 sm:gap-1.5 sm:px-3"
                 title="Receive OS pop-up alerts even when using another tab or app"
               >
-                <BellRing className="h-3 w-3" /> Enable Alerts
+                <BellRing className="h-3 w-3 shrink-0" />
+                <span className="hidden sm:inline">Enable Alerts</span>
+                <span className="sm:hidden">Alerts</span>
               </button>
             )}
             <span className="hidden items-center gap-1.5 rounded-full border border-slate-200 bg-slate-50 px-3 py-1 text-[11px] font-semibold text-slate-600 sm:inline-flex">
@@ -457,17 +459,19 @@ export function CitizenDashboard({
             <button
               type="button"
               onClick={() => signOut(getFirebaseAuth())}
-              className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 hover:text-red-600"
+              className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 hover:text-red-600 sm:px-3"
+              title="Sign out"
             >
-              <LogOut className="h-3.5 w-3.5" /> Sign out
+              <LogOut className="h-3.5 w-3.5" />
+              <span className="hidden sm:inline">Sign out</span>
             </button>
           </div>
         </header>
 
         {/* Main Workspace */}
-        <main className="custom-scroll flex-1 p-5">
+        <main className="custom-scroll flex-1 p-3.5 sm:p-5">
           {nav === 'home' && (
-            <div className="flex h-full min-h-[520px] w-full flex-col gap-4">
+            <div className="flex w-full flex-col gap-3.5 lg:h-full lg:gap-4">
               {/* Top Green / Red Status Banner with thick colored top accent bar! */}
               {sosActive ? (
                 <section className="flex shrink-0 flex-wrap items-center justify-between gap-3 rounded-xl border border-red-200 border-t-[3.5px] border-t-red-600 bg-gradient-to-r from-red-50 via-white to-white px-5 py-4 shadow-[0_6px_20px_rgba(220,38,38,0.08)]">
@@ -551,8 +555,8 @@ export function CitizenDashboard({
               )}
 
               {/* 2-Column Split: FULL-WIDTH MAP + COMPACT RIGHT LOCAL CONDITIONS CARD */}
-              <div className="flex min-h-0 flex-1 flex-col gap-4 lg:flex-row">
-                <div className="min-h-[430px] min-w-0 flex-1">
+              <div className="flex flex-col gap-4 lg:min-h-0 lg:flex-1 lg:flex-row">
+                <div className="h-[340px] w-full shrink-0 sm:h-[420px] lg:h-auto lg:min-h-[430px] lg:min-w-0 lg:flex-1">
                   <CitizenSituationMap
                     userLat={profile.lat}
                     userLon={profile.lon}
