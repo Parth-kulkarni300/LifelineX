@@ -510,15 +510,55 @@ class StatelessTurnReq(BaseModel):
     address_note: Optional[str] = None
     hazard_score: int = 50
     custom_reason: Optional[str] = None
+    hazard_area: Optional[str] = None
+    distance_km: Optional[float] = None
+
+
+@app.get("/api/reverse-geocode")
+async def reverse_geocode(lat: float = Query(...), lon: float = Query(...)):
+    """Resolve a map pin coordinate to a short readable neighborhood/area name via Nominatim."""
+    try:
+        async with httpx.AsyncClient(timeout=6.0) as client:
+            resp = await client.get(
+                "https://nominatim.openstreetmap.org/reverse",
+                params={"lat": lat, "lon": lon, "format": "jsonv2", "zoom": 15, "addressdetails": 1},
+                headers={"User-Agent": "LifelineX-Safety-Map/1.0"},
+            )
+            if resp.status_code == 200:
+                data = resp.json() or {}
+                addr = data.get("address") or {}
+                short = (
+                    addr.get("suburb")
+                    or addr.get("neighbourhood")
+                    or addr.get("quarter")
+                    or addr.get("city_district")
+                    or addr.get("town")
+                    or addr.get("village")
+                    or addr.get("city")
+                    or (data.get("display_name") or "").split(",")[0].strip()
+                )
+                return {"area": (short or "").strip(), "display_name": data.get("display_name", "")}
+    except Exception:
+        pass
+    return {"area": "", "display_name": ""}
 
 
 @app.get("/api/ai/opening")
-async def ai_opening(hazard: str = "flood", language: str = "en", reason: str = "", name: str = ""):
+async def ai_opening(
+    hazard: str = "flood",
+    language: str = "en",
+    reason: str = "",
+    name: str = "",
+    area: str = "",
+    distance_km: Optional[float] = None,
+):
     """Stateless opening voice prompt for Firestore-backed campaigns (never leaks raw placeholders)."""
     return {
         "hazard": hazard,
         "language": language,
-        "opening_prompt": get_opening_prompt(hazard, language, custom_reason=reason, name=name),
+        "opening_prompt": get_opening_prompt(
+            hazard, language, custom_reason=reason, name=name, area=area, distance_km=distance_km
+        ),
     }
 
 
@@ -679,6 +719,8 @@ async def ai_turn(req: StatelessTurnReq):
         user_transcript=req.transcript,
         resident_profile=profile,
         custom_reason=req.custom_reason or "",
+        hazard_area=req.hazard_area or "",
+        distance_km=req.distance_km,
     )
     sev = ai_out["triage"]["severity"]
     call_status = ai_out.get("call_status")
@@ -708,6 +750,8 @@ async def ai_voice_turn(req: StatelessTurnReq):
         user_transcript=req.transcript,
         resident_profile=profile,
         custom_reason=req.custom_reason or "",
+        hazard_area=req.hazard_area or "",
+        distance_km=req.distance_km,
     )
     sev = ai_out["triage"]["severity"]
     call_status = ai_out.get("call_status")

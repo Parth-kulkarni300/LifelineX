@@ -129,7 +129,12 @@ export function subscribeCampaignCalls(campaignId: string, cb: (calls: CallDoc[]
     (snap) => {
       const list = snap.docs
         .map((d) => d.data() as CallDoc)
-        .sort((a, b) => (b.priorityScore || 0) - (a.priorityScore || 0) || (b.updatedAt || '').localeCompare(a.updatedAt || ''))
+        .sort((a, b) => {
+          const aNear = (a.distanceKm ?? 999) < 1 ? 1 : 0
+          const bNear = (b.distanceKm ?? 999) < 1 ? 1 : 0
+          if (bNear !== aNear) return bNear - aNear
+          return (b.priorityScore || 0) - (a.priorityScore || 0) || (b.updatedAt || '').localeCompare(a.updatedAt || '')
+        })
       cb(list)
     },
     (err) => {
@@ -294,7 +299,7 @@ export async function launchFirestoreCampaign(
   citizens: UserProfile[],
   hazard: HazardMode,
   hazardScore: number,
-  options?: { centerLat?: number; centerLon?: number; radiusKm?: number; customReason?: string }
+  options?: { centerLat?: number; centerLon?: number; radiusKm?: number; customReason?: string; hazardArea?: string }
 ): Promise<CampaignDoc> {
   const db = getFirebaseDb()
   const now = new Date().toISOString()
@@ -302,6 +307,24 @@ export async function launchFirestoreCampaign(
   const centerLon = options?.centerLon ?? authority.lon
   const radiusKm = options?.radiusKm ?? (authority.radiusKm || 3.0)
   const customReason = (options?.customReason || '').trim()
+
+  // Resolve a clean human-readable epicenter area name (e.g. "Sitabuldi" / "Dharampeth")
+  let hazardArea = (options?.hazardArea || '').trim()
+  if (!hazardArea || /^pinned\s*\(/i.test(hazardArea)) {
+    try {
+      const rg = await fetch(`/api/reverse-geocode?lat=${centerLat}&lon=${centerLon}`)
+      if (rg.ok) {
+        const rgJson = await rg.json()
+        if (rgJson.area) hazardArea = String(rgJson.area).trim()
+      }
+    } catch {
+      // fall back below
+    }
+  }
+  hazardArea = (hazardArea.split(',')[0] || authority.cityDisplay.split(',')[0] || '').trim()
+  if (/^pinned\s*\(/i.test(hazardArea)) {
+    hazardArea = (authority.cityDisplay.split(',')[0] || '').trim()
+  }
 
   // End any previously active campaigns for this city first
   const prevQ = query(
@@ -319,6 +342,7 @@ export async function launchFirestoreCampaign(
     id: campaignId,
     hazard,
     ...(customReason ? { customReason } : {}),
+    ...(hazardArea ? { hazardArea } : {}),
     triggerSource: 'authority',
     triggeredBy: authority.agencyName || authority.name,
     authorityUid: authority.uid,
@@ -333,14 +357,30 @@ export async function launchFirestoreCampaign(
   }
   await setDoc(doc(db, 'campaigns', campaignId), campaign)
 
-  // Fetch personalized opening prompt per citizen directly (zero placeholder risk!)
+  // Fetch personalized opening prompt per citizen including exact epicenter area & distance!
   const callBatch = writeBatch(db)
+  const citizenMeta = citizens.map((citizen) => {
+    const distKm = haversineKm(centerLat, centerLon, citizen.lat, citizen.lon)
+    return {
+      citizen,
+      distKm,
+      inZone: distKm <= radiusKm,
+      bearing: compassBearing(centerLat, centerLon, citizen.lat, citizen.lon),
+    }
+  })
+
   const openingsByCitizen = await Promise.all(
-    citizens.map(async (citizen) => {
+    citizenMeta.map(async ({ citizen, distKm }) => {
       const lang = citizen.language || 'en'
       const firstName = (citizen.name || '').trim().split(/\s+/)[0] || 'there'
       try {
-        const qs = new URLSearchParams({ hazard, language: lang, name: firstName })
+        const qs = new URLSearchParams({
+          hazard,
+          language: lang,
+          name: firstName,
+          distance_km: distKm.toFixed(1),
+        })
+        if (hazardArea) qs.set('area', hazardArea)
         if (customReason) qs.set('reason', customReason)
         const res = await fetch(`/api/ai/opening?${qs.toString()}`)
         if (res.ok) {
@@ -350,17 +390,19 @@ export async function launchFirestoreCampaign(
       } catch {
         // fallback below
       }
+      const whereTxt = hazardArea
+        ? distKm < 0.2
+          ? `near ${hazardArea}, right in your immediate area`
+          : `near ${hazardArea}, about ${distKm.toFixed(1)} km from you`
+        : `about ${distKm.toFixed(1)} km from you`
       return customReason
-        ? `Hello ${firstName}, I am speaking from LifelineX Emergency. Local authorities have reported: ${customReason}. Please tell me right away, are you safe?`
-        : `Hello ${firstName}, I am speaking from LifelineX Emergency. We have an active ${hazard} alert in your area. Please tell me, are you safe right now?`
+        ? `Hello ${firstName}, I am speaking from LifelineX Emergency. Local authorities have reported: ${customReason} ${whereTxt}. Please tell me right away, are you safe?`
+        : `Hello ${firstName}, I am speaking from LifelineX Emergency. We have an active ${hazard} alert ${whereTxt}. Please tell me, are you safe right now?`
     })
   )
 
-  for (let i = 0; i < citizens.length; i++) {
-    const citizen = citizens[i]
-    const distKm = haversineKm(centerLat, centerLon, citizen.lat, citizen.lon)
-    const inZone = distKm <= radiusKm
-    const bearing = compassBearing(centerLat, centerLon, citizen.lat, citizen.lon)
+  for (let i = 0; i < citizenMeta.length; i++) {
+    const { citizen, distKm, inZone, bearing } = citizenMeta[i]
     const opening = openingsByCitizen[i]
 
     const callDoc: CallDoc = {
@@ -372,6 +414,7 @@ export async function launchFirestoreCampaign(
       language: citizen.language || 'en',
       tags: citizen.tags || [],
       addressNote: citizen.cityDisplay,
+      ...(hazardArea ? { hazardArea } : {}),
       city: citizen.city,
       lat: citizen.lat,
       lon: citizen.lon,
@@ -407,6 +450,7 @@ export async function updateCallAfterTurn(
   payload: {
     history: CallMessage[]
     englishTranslation: string
+    priorityQuote?: string
     triage: TriageResult
     status: 'calling' | 'safe' | 'help'
     aiProvider: string
@@ -418,6 +462,7 @@ export async function updateCallAfterTurn(
   await updateDoc(doc(getFirebaseDb(), 'campaigns', campaignId, 'calls', citizenUid), {
     history: payload.history,
     englishTranslation: payload.englishTranslation,
+    ...(payload.priorityQuote ? { priorityQuote: payload.priorityQuote } : {}),
     triage: payload.triage,
     status: payload.status,
     aiProvider: payload.aiProvider,
@@ -425,6 +470,21 @@ export async function updateCallAfterTurn(
     dspMetrics: payload.dspMetrics || null,
     priorityScore: payload.priorityScore,
     updatedAt: new Date().toISOString(),
+  })
+}
+
+export async function redialSingleCall(
+  campaignId: string,
+  call: CallDoc,
+  hazardScore = 50
+): Promise<void> {
+  const now = new Date().toISOString()
+  await updateDoc(doc(getFirebaseDb(), 'campaigns', campaignId, 'calls', call.citizenUid), {
+    status: 'calling',
+    answeredAt: '',
+    redialedAt: now,
+    priorityScore: computePriorityScore('calling', call.triage, call.tags || [], hazardScore),
+    updatedAt: now,
   })
 }
 

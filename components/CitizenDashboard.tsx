@@ -72,6 +72,7 @@ export function CitizenDashboard({
   const [dismissedCallKey, setDismissedCallKey] = useState<string | null>(null)
   const [heldCallKey, setHeldCallKey] = useState<string | null>(null)
   const [safeToast, setSafeToast] = useState(false)
+  const [notifPerm, setNotifPerm] = useState<NotificationPermission | 'unsupported'>('unsupported')
 
   // Emergency SOS confirmation modal
   const [showSosModal, setShowSosModal] = useState(false)
@@ -107,6 +108,22 @@ export function CitizenDashboard({
   }, [profile.sosActive])
 
   useEffect(() => {
+    if (typeof window !== 'undefined' && 'Notification' in window) {
+      setNotifPerm(Notification.permission)
+    }
+  }, [])
+
+  const enableCallNotifications = async () => {
+    if (typeof window === 'undefined' || !('Notification' in window)) return
+    try {
+      const res = await Notification.requestPermission()
+      setNotifPerm(res)
+    } catch {
+      // noop
+    }
+  }
+
+  useEffect(() => {
     fetch(`/api/hazards/live?lat=${profile.lat}&lon=${profile.lon}`)
       .then((r) => (r.ok ? r.json() : null))
       .then((d) => d && setHazards(d))
@@ -133,7 +150,7 @@ export function CitizenDashboard({
   }, [profile.uid, profile.city])
 
   const callKey = useMemo(
-    () => (activeCall ? `${activeCall.campaignId}_${activeCall.citizenUid}` : null),
+    () => (activeCall ? `${activeCall.campaignId}_${activeCall.citizenUid}_${activeCall.redialedAt || ''}` : null),
     [activeCall]
   )
   // An answered (or timed-out) call stays on screen after its status changes, until the citizen closes it
@@ -150,6 +167,43 @@ export function CitizenDashboard({
     }
     return Array.from(byCampaign.values()).sort((a, b) => (b.updatedAt || '').localeCompare(a.updatedAt || ''))
   }, [history, activeCall])
+  // Fire persistent OS-level notification + blinking tab title when an incoming call arrives
+  useEffect(() => {
+    if (!activeCall || activeCall.status !== 'calling' || !showRealCallModal) return
+    const prevTitle = document.title
+    let toggle = false
+    const titleIv = setInterval(() => {
+      toggle = !toggle
+      document.title = toggle ? '🚨 INCOMING CALL · LifelineX' : '⚠️ ANSWER NOW · LifelineX'
+    }, 900)
+    document.title = '🚨 INCOMING CALL · LifelineX'
+
+    let notif: Notification | null = null
+    if (typeof window !== 'undefined' && 'Notification' in window && Notification.permission === 'granted') {
+      try {
+        const hzLabel = HAZARD_META[activeCall.hazard]?.short || 'Emergency'
+        const wherePart = activeCall.hazardArea ? ` near ${activeCall.hazardArea}` : ''
+        notif = new Notification('🚨 LifelineX Emergency Call', {
+          body: `Active ${hzLabel} alert${wherePart} — tap to answer immediately.`,
+          requireInteraction: true,
+          tag: callKey || 'lifelinex-call',
+        })
+        notif.onclick = () => {
+          window.focus()
+          notif?.close()
+        }
+      } catch {
+        // noop
+      }
+    }
+
+    return () => {
+      clearInterval(titleIv)
+      document.title = prevTitle
+      notif?.close()
+    }
+  }, [activeCall, showRealCallModal, callKey])
+
   const distToHazard = activeCampaign
     ? haversineKm(profile.lat, profile.lon, activeCampaign.lat, activeCampaign.lon)
     : null
@@ -382,6 +436,16 @@ export function CitizenDashboard({
           </div>
 
           <div className="flex shrink-0 items-center gap-2.5">
+            {notifPerm === 'default' && (
+              <button
+                type="button"
+                onClick={() => void enableCallNotifications()}
+                className="hidden cursor-pointer items-center gap-1.5 rounded-full border border-amber-300 bg-amber-50 px-3 py-1 text-[11px] font-bold text-amber-800 transition hover:bg-amber-100 sm:inline-flex"
+                title="Receive OS pop-up alerts even when using another tab or app"
+              >
+                <BellRing className="h-3 w-3" /> Enable Alerts
+              </button>
+            )}
             <span className="hidden items-center gap-1.5 rounded-full border border-slate-200 bg-slate-50 px-3 py-1 text-[11px] font-semibold text-slate-600 sm:inline-flex">
               <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" /> GPS Active
             </span>
@@ -667,8 +731,8 @@ export function CitizenDashboard({
                                 </span>
                               </td>
                               <td className="px-6 py-3.5 text-xs text-slate-600">
-                                {h.englishTranslation
-                                  ? `"${h.englishTranslation}"`
+                                {h.priorityQuote || h.englishTranslation
+                                  ? `"${h.priorityQuote || h.englishTranslation}"`
                                   : h.triage?.reasoning || 'No response recorded'}
                               </td>
                             </tr>

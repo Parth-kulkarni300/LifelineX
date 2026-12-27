@@ -124,25 +124,87 @@ def get_active_provider() -> Tuple[str, str]:
     return "fallback", "deterministic-local-rules"
 
 
-def get_opening_prompt(hazard: str, language: str = "en", custom_reason: str = "", name: str = "") -> str:
+def _format_location_phrase(language: str, area: str = "", distance_km: float | None = None) -> str:
+    clean_area = (area or "").strip()
+    has_dist = distance_km is not None and distance_km >= 0
+    dist_str = f"{distance_km:.1f} km" if has_dist else ""
+    if not clean_area and not has_dist:
+        return ""
+
+    if language == "hi":
+        if clean_area and has_dist:
+            return f"{clean_area} के पास, आपसे बिल्कुल नज़दीक" if distance_km < 0.2 else f"{clean_area} के पास, आपसे लगभग {dist_str} दूर"
+        return f"{clean_area} के पास" if clean_area else f"आपसे लगभग {dist_str} दूर"
+    if language == "mr":
+        if clean_area and has_dist:
+            return f"{clean_area} जवळ, तुमच्या अगदी जवळ" if distance_km < 0.2 else f"{clean_area} जवळ, तुमच्यापासून सुमारे {dist_str} अंतरावर"
+        return f"{clean_area} जवळ" if clean_area else f"तुमच्यापासून सुमारे {dist_str} अंतरावर"
+    if language == "es":
+        if clean_area and has_dist:
+            return f"cerca de {clean_area}, muy cerca de ti" if distance_km < 0.2 else f"cerca de {clean_area}, a unos {dist_str} de ti"
+        return f"cerca de {clean_area}" if clean_area else f"a unos {dist_str} de ti"
+    if language == "ta":
+        if clean_area and has_dist:
+            return f"{clean_area} அருகே" if distance_km < 0.2 else f"{clean_area} அருகே, சுமார் {dist_str} தொலைவில்"
+        return f"{clean_area} அருகே" if clean_area else f"சுமார் {dist_str} தொலைவில்"
+    if language == "bn":
+        if clean_area and has_dist:
+            return f"{clean_area}-এর কাছে" if distance_km < 0.2 else f"{clean_area}-এর কাছে, প্রায় {dist_str} দূরে"
+        return f"{clean_area}-এর কাছে" if clean_area else f"প্রায় {dist_str} দূরে"
+
+    # English
+    if clean_area and has_dist:
+        return f"near {clean_area}, right in your immediate area" if distance_km < 0.2 else f"near {clean_area}, about {dist_str} from you"
+    return f"near {clean_area}" if clean_area else f"about {dist_str} from you"
+
+
+def get_opening_prompt(
+    hazard: str,
+    language: str = "en",
+    custom_reason: str = "",
+    name: str = "",
+    area: str = "",
+    distance_km: float | None = None,
+) -> str:
     h = hazard if hazard in OPENING_PROMPTS else "flood"
     lang = language if language in SUPPORTED_LANGS else "en"
     reason = (custom_reason or "").strip()
     display_name = (name or "").strip().split()[0] if (name or "").strip() else "there"
+    where = _format_location_phrase(lang, area, distance_km)
+
     if reason:
+        where_suffix = f" ({where})" if where and lang in ("ta", "bn") else (f" {where}" if where else "")
         if lang == "hi":
-            return f"नमस्ते {display_name}, मैं LifelineX इमरजेंसी से बोल रही हूँ। स्थानीय प्रशासन ने '{reason}' के लिए चेतावनी जारी की है। प्लीज़ बताइए — क्या आप सुरक्षित हैं और क्या आपको मदद चाहिए?"
+            loc = f" {where}" if where else ""
+            return f"नमस्ते {display_name}, मैं LifelineX इमरजेंसी से बोल रही हूँ। स्थानीय प्रशासन ने '{reason}' के लिए{loc} चेतावनी जारी की है। प्लीज़ बताइए — क्या आप सुरक्षित हैं और क्या आपको मदद चाहिए?"
         if lang == "mr":
-            return f"नमस्कार {display_name}, मी LifelineX इमर्जन्सीमधून बोलतेय। प्रशासनाने '{reason}' साठी आणीबाणीचा इशारा दिला आहे. कृपया सांगा — तुम्ही सुरक्षित आहात का?"
+            loc = f" {where}" if where else ""
+            return f"नमस्कार {display_name}, मी LifelineX इमर्जन्सीमधून बोलतेय। प्रशासनाने '{reason}' साठी{loc} आणीबाणीचा इशारा दिला आहे. कृपया सांगा — तुम्ही सुरक्षित आहात का?"
         if lang == "es":
-            return f"Hola {display_name}, hablo de LifelineX Emergencias. Las autoridades locales emitieron una alerta por: {reason}. Por favor dime, ¿estás a salvo?"
+            loc = f" {where}" if where else ""
+            return f"Hola {display_name}, hablo de LifelineX Emergencias. Las autoridades locales emitieron una alerta por: {reason}{loc}. Por favor dime, ¿estás a salvo?"
         if lang == "ta":
-            return f"வணக்கம் {display_name}, நான் LifelineX அவசர மையத்திலிருந்து பேசுகிறேன். '{reason}' தொடர்பாக அவசர எச்சரிக்கை உள்ளது. நீங்கள் பாதுகாப்பாக உள்ளீர்களா?"
+            return f"வணக்கம் {display_name}, நான் LifelineX அவசர மையத்திலிருந்து பேசுகிறேன். '{reason}' தொடர்பாக{where_suffix} அவசர எச்சரிக்கை உள்ளது. நீங்கள் பாதுகாப்பாக உள்ளீர்களா?"
         if lang == "bn":
-            return f"নমস্কার {display_name}, আমি LifelineX ইমার্জেন্সি থেকে বলছি। '{reason}' সম্পর্কে জরুরি সতর্কতা জারি হয়েছে। আপনি কি নিরাপদে আছেন?"
-        return f"Hello {display_name}, I am speaking from LifelineX Emergency. Local authorities have reported: {reason}. Please tell me right away, are you safe?"
-    template = OPENING_PROMPTS[h].get(lang, OPENING_PROMPTS[h]["en"])
-    return template.replace("{name}", display_name)
+            return f"নমস্কার {display_name}, আমি LifelineX ইমার্জেন্সি থেকে বলছি। '{reason}' সম্পর্কে{where_suffix} জরুরি সতর্কতা জারি হয়েছে। আপনি কি নিরাপদে আছেন?"
+        loc = f" {where}" if where else ""
+        return f"Hello {display_name}, I am speaking from LifelineX Emergency. Local authorities have reported: {reason}{loc}. Please tell me right away, are you safe?"
+
+    template = OPENING_PROMPTS[h].get(lang, OPENING_PROMPTS[h]["en"]).replace("{name}", display_name)
+    if where:
+        if lang == "en":
+            template = template.replace("near your area", where).replace("near your zone", where).replace("near you", where)
+        elif lang == "es":
+            template = template.replace("cerca de tu zona", where).replace("en tu zona ahora mismo", f"{where} ahora mismo").replace("cerca de ti", where)
+        elif lang == "hi":
+            template = template.replace("आपके इलाके में", where).replace("आपके पास", where)
+        elif lang == "mr":
+            template = template.replace("तुमच्या भागात", where).replace("तुमच्या जवळ", where)
+        elif lang == "ta":
+            template = template.replace("உங்கள் பகுதியில்", where).replace("உங்கள் அருகே", where)
+        elif lang == "bn":
+            template = template.replace("আপনার এলাকায়", where).replace("আপনার কাছে", where)
+    return template
 
 
 def _extract_json(text: str) -> Dict[str, Any]:
@@ -365,6 +427,8 @@ async def process_call_turn(
     user_transcript: str,
     resident_profile: Dict[str, Any],
     custom_reason: str = "",
+    hazard_area: str = "",
+    distance_km: float | None = None,
 ) -> Dict[str, Any]:
     """Process one conversational turn using Gemini/Groq/OpenAI, or honest local fallback."""
     lang_code = language if language in SUPPORTED_LANGS else "en"
@@ -375,9 +439,15 @@ async def process_call_turn(
     if provider != "fallback":
         transcript_log = "\n".join(f"{m['role'].upper()}: {m['text']}" for m in history[-6:])
         reason_line = f"Authority Alert Reason: {custom_reason.strip()}\n" if (custom_reason or "").strip() else ""
+        epicenter_line = ""
+        if (hazard_area or "").strip() or distance_km is not None:
+            dist_txt = f"{distance_km:.1f} km from the citizen" if distance_km is not None else "distance unknown"
+            area_txt = (hazard_area or "").strip() or "the marked zone"
+            epicenter_line = f"Hazard Epicenter: {area_txt} ({dist_txt})\n"
         prompt_text = (
             f"Active Hazard Mode: {hazard}\n"
             f"{reason_line}"
+            f"{epicenter_line}"
             f"User Preferred Language: {lang_name} ({lang_code})\n"
             f"Current User Turn Number: {turn_num}\n"
             f"Resident Profile: name={resident_profile.get('name')}, "

@@ -37,6 +37,7 @@ import {
   endCampaign,
   launchFirestoreCampaign,
   markCallOutcome,
+  redialSingleCall,
   seedDemoResidentsInCity,
   subscribeActiveCampaignForCity,
   subscribeCampaignCalls,
@@ -161,7 +162,14 @@ export function CommandCenter({ profile }: { profile: UserProfile }) {
   const dangerCalls = useMemo(
     () =>
       campaign
-        ? visibleCalls.filter((c) => c.status === 'help' || c.status === 'no_answer')
+        ? visibleCalls
+            .filter((c) => c.status === 'help' || c.status === 'no_answer')
+            .sort((a, b) => {
+              const aNear = (a.distanceKm ?? 999) < 1 ? 1 : 0
+              const bNear = (b.distanceKm ?? 999) < 1 ? 1 : 0
+              if (bNear !== aNear) return bNear - aNear
+              return (b.priorityScore || 0) - (a.priorityScore || 0) || (b.updatedAt || '').localeCompare(a.updatedAt || '')
+            })
         : [],
     [campaign, visibleCalls]
   )
@@ -234,6 +242,7 @@ export function CommandCenter({ profile }: { profile: UserProfile }) {
         centerLon: targetLon,
         radiusKm,
         customReason: customReason.trim(),
+        hazardArea: targetLabel,
       })
       setFeedback({ type: 'ok', text: `AI calls initiated to ${inZoneCitizens.length} citizen(s).` })
     } catch (err) {
@@ -785,13 +794,18 @@ export function CommandCenter({ profile }: { profile: UserProfile }) {
                     <span className="inline-flex items-center gap-1 truncate">
                       <MapPin className="h-3 w-3 shrink-0 text-slate-400" />
                       {call.addressNote?.split(',')[0] || cityShort} ({call.distanceKm} km)
+                      {call.distanceKm < 1 && (
+                        <span className="ml-1 rounded bg-red-600 px-1.5 py-0.5 text-[9px] font-extrabold text-white">
+                          &lt;1 km
+                        </span>
+                      )}
                     </span>
                     <span className="font-mono text-[10px] font-semibold uppercase text-slate-500">{call.language}</span>
                   </div>
 
-                  {call.englishTranslation && (
+                  {(call.priorityQuote || call.englishTranslation) && (
                     <p className="mt-2 rounded-lg bg-red-50/70 px-3 py-2 text-xs italic text-slate-800 ring-1 ring-red-100">
-                      &ldquo;{call.englishTranslation}&rdquo;
+                      &ldquo;{call.priorityQuote || call.englishTranslation}&rdquo;
                     </p>
                   )}
 
@@ -800,6 +814,19 @@ export function CommandCenter({ profile }: { profile: UserProfile }) {
                   )}
 
                   <div className="mt-3 flex gap-1.5">
+                    {call.status === 'no_answer' && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          void redialSingleCall(call.campaignId, call, campaign?.hazardScore ?? 60)
+                          setFeedback({ type: 'ok', text: `Redialing ${call.name}…` })
+                        }}
+                        className="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-lg bg-emerald-600 px-3 py-2 text-xs font-bold text-white hover:bg-emerald-700"
+                        title={`Call ${call.name} again`}
+                      >
+                        <PhoneCall className="h-3.5 w-3.5" /> Call
+                      </button>
+                    )}
                     <button
                       type="button"
                       onClick={() => {
@@ -813,7 +840,7 @@ export function CommandCenter({ profile }: { profile: UserProfile }) {
                           area: liveCitizen?.cityDisplay || call.addressNote || cityShort,
                           lat: call.lat,
                           lon: call.lon,
-                          note: call.englishTranslation || '',
+                          note: call.priorityQuote || call.englishTranslation || '',
                           reasoning: call.triage?.reasoning,
                           language: call.language,
                           distanceKm: call.distanceKm,

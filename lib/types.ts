@@ -109,6 +109,7 @@ export interface CampaignDoc {
   lon: number
   radiusKm: number
   hazardScore: number
+  hazardArea?: string
   status: 'active' | 'ended'
   createdAt: string
 }
@@ -122,6 +123,7 @@ export interface CallDoc {
   language: SupportedLang
   tags: string[]
   addressNote?: string
+  hazardArea?: string
   city: string
   lat: number
   lon: number
@@ -134,11 +136,13 @@ export interface CallDoc {
   openingPrompt: string
   history: CallMessage[]
   englishTranslation: string | null
+  priorityQuote?: string
   triage: TriageResult | null
   aiProvider: string | null
   aiModel: string | null
   dspMetrics: DspMetrics | null
   priorityScore: number
   answeredAt?: string
+  redialedAt?: string
   updatedAt: string
 }

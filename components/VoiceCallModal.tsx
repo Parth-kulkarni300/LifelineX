@@ -130,8 +130,11 @@ export function VoiceCallModal({
 
   const recRef = useRef<SpeechRecLike | null>(null)
   const audioRef = useRef<HTMLAudioElement | null>(null)
+  const ringAudioRef = useRef<HTMLAudioElement | null>(null)
   const audioUrlRef = useRef<string | null>(null)
   const ttsAbortRef = useRef<AbortController | null>(null)
+  const turnAbortRef = useRef<AbortController | null>(null)
+  const priorityQuoteRef = useRef<string>(call.priorityQuote || '')
   const openingPrefetchRef = useRef<Promise<{ blob: Blob; provider: string } | null> | null>(null)
   const scrollRef = useRef<HTMLDivElement | null>(null)
 
@@ -187,6 +190,16 @@ export function VoiceCallModal({
       ttsAbortRef.current?.abort()
     } catch {
       // noop
+    }
+    try {
+      turnAbortRef.current?.abort()
+    } catch {
+      // noop
+    }
+    if (ringAudioRef.current) {
+      ringAudioRef.current.pause()
+      ringAudioRef.current.currentTime = 0
+      ringAudioRef.current = null
     }
     if (audioRef.current) {
       audioRef.current.pause()
@@ -249,11 +262,21 @@ export function VoiceCallModal({
     }
   }, [messages, showCaptions])
 
+  // Play user's loud emergency alarm MP3 while ringing (falls back gently if autoplay blocked)
   useEffect(() => {
     if (stage !== 'ringing' || muted) return
-    playUrgentRing()
-    const iv = setInterval(() => playUrgentRing(), 2400)
-    return () => clearInterval(iv)
+    const ring = new Audio('/emergency-ring.mp3')
+    ring.loop = true
+    ring.volume = 0.85
+    ringAudioRef.current = ring
+    ring.play().catch(() => {
+      playUrgentRing()
+    })
+    return () => {
+      ring.pause()
+      ring.currentTime = 0
+      if (ringAudioRef.current === ring) ringAudioRef.current = null
+    }
   }, [stage, muted])
 
   // Retries a write and reports failure. A newer save supersedes an older one, so a retry never restores stale status.
@@ -334,6 +357,7 @@ export function VoiceCallModal({
 
   const speakBrowserFallback = (text: string, onStart?: () => void) => {
     onStart?.()
+    if (unmountedRef.current || stageRef.current !== 'connected') return
     if (mutedRef.current || typeof window === 'undefined' || !('speechSynthesis' in window)) {
       handleAfterDispatcherSpoke()
       return
@@ -365,6 +389,10 @@ export function VoiceCallModal({
   }
 
   const playAudioBlob = async (blob: Blob, provider: string, fallbackText: string, onStart?: () => void) => {
+    if (unmountedRef.current || stageRef.current !== 'connected') {
+      onStart?.()
+      return
+    }
     const url = URL.createObjectURL(blob)
     audioUrlRef.current = url
     const audio = new Audio(url)
@@ -532,10 +560,13 @@ export function VoiceCallModal({
     setMessages(nextHistory)
 
     try {
+      const turnCtrl = new AbortController()
+      turnAbortRef.current = turnCtrl
       // SINGLE round-trip: Groq LLM triage + Sarah/Shivani neural TTS fused on the backend!
       const res = await fetch('/api/ai/voice-turn', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
+        signal: turnCtrl.signal,
         body: JSON.stringify({
           hazard: call.hazard,
           language: lang,
@@ -546,10 +577,22 @@ export function VoiceCallModal({
           address_note: call.addressNote,
           hazard_score: hazardScore,
           custom_reason: call.customReason || '',
+          hazard_area: call.hazardArea || '',
+          distance_km: typeof call.distanceKm === 'number' ? call.distanceKm : undefined,
         }),
       })
+      if (turnCtrl.signal.aborted || unmountedRef.current || stageRef.current !== 'connected') {
+        setSending(false)
+        sendingRef.current = false
+        return
+      }
       if (res.ok) {
         const json = await res.json()
+        if (turnCtrl.signal.aborted || unmountedRef.current || stageRef.current !== 'connected') {
+          setSending(false)
+          sendingRef.current = false
+          return
+        }
         const aiReply = json.ai?.reply || 'Copy — stay with me, are you safe right now?'
         const aiMsg: CallMessage = { role: 'ai', text: aiReply, timestamp: new Date().toISOString() }
         const fullHistory = [...nextHistory, aiMsg]
@@ -557,12 +600,21 @@ export function VoiceCallModal({
         const nextStatus: 'calling' | 'help' | 'safe' =
           json.status === 'safe' ? 'safe' : json.status === 'help' || callStatusRef.current === 'help' ? 'help' : 'calling'
 
+        const translatedQuote = json.ai?.english_translation || text
+        // Lock the exact line that flagged them into priority so later answers never overwrite it!
+        if (nextStatus === 'help' && !priorityQuoteRef.current) {
+          priorityQuoteRef.current = translatedQuote
+        } else if (nextStatus === 'safe') {
+          priorityQuoteRef.current = translatedQuote
+        }
+
         setLastSpoken(aiReply)
 
         // Fire-and-forget Firestore sync so audio playback is NEVER blocked
         void saveCall(() => updateCallAfterTurn(call.campaignId, call.citizenUid, {
           history: fullHistory,
-          englishTranslation: json.ai?.english_translation || text,
+          englishTranslation: translatedQuote,
+          priorityQuote: priorityQuoteRef.current || translatedQuote,
           triage: json.ai?.triage,
           status: nextStatus,
           aiProvider: json.ai?.provider || 'fallback',
@@ -602,7 +654,12 @@ export function VoiceCallModal({
         sendingRef.current = false
         scheduleAutoListen()
       }
-    } catch {
+    } catch (err) {
+      if ((err as { name?: string })?.name === 'AbortError' || unmountedRef.current || stageRef.current !== 'connected') {
+        setSending(false)
+        sendingRef.current = false
+        return
+      }
       const fallbackMsg = 'Network interruption. If you are in immediate danger, dial official emergency services now.'
       setMessages((prev) => [...prev, { role: 'ai', text: fallbackMsg, timestamp: new Date().toISOString() }])
       setSaveState('failed')
@@ -614,14 +671,14 @@ export function VoiceCallModal({
 
   const short = '[@media(max-height:640px)]:'
   const roundKey = (active: boolean) =>
-    `grid h-[68px] w-[68px] cursor-pointer place-items-center rounded-full transition [@media(max-height:640px)]:h-12 [@media(max-height:640px)]:w-12 ${
+    `grid h-[56px] w-[56px] cursor-pointer place-items-center rounded-full transition [@media(max-height:640px)]:h-11 [@media(max-height:640px)]:w-11 ${
       active ? 'bg-white text-slate-900' : 'bg-white/15 text-white hover:bg-white/25'
     }`
   const callKeys = [
-    { label: 'mute', icon: <MicOff className="h-7 w-7" />, active: micOff, press: toggleMic },
+    { label: 'mute', icon: <MicOff className="h-5.5 w-5.5" />, active: micOff, press: toggleMic },
     {
       label: 'keyboard',
-      icon: <Keyboard className="h-7 w-7" />,
+      icon: <Keyboard className="h-5.5 w-5.5" />,
       active: showTextBox,
       press: () => {
         const next = !showTextBox
@@ -633,7 +690,7 @@ export function VoiceCallModal({
     },
     {
       label: 'speaker',
-      icon: <Volume2 className="h-7 w-7" />,
+      icon: <Volume2 className="h-5.5 w-5.5" />,
       active: !muted,
       press: () => {
         const next = !muted
@@ -645,10 +702,10 @@ export function VoiceCallModal({
         }
       },
     },
-    { label: 'captions', icon: <Captions className="h-7 w-7" />, active: showCaptions, press: () => setShowCaptions((v) => !v) },
+    { label: 'captions', icon: <Captions className="h-5.5 w-5.5" />, active: showCaptions, press: () => setShowCaptions((v) => !v) },
     {
       label: 'repeat',
-      icon: <RotateCcw className="h-7 w-7" />,
+      icon: <RotateCcw className="h-5.5 w-5.5" />,
       active: false,
       press: () => {
         stopMic()
@@ -657,6 +714,7 @@ export function VoiceCallModal({
     },
   ]
   const hangUp = () => {
+    stageRef.current = 'ended'
     stopMic()
     stopAudio()
     if (done || saveState === 'sending' || saveState === 'failed') {
@@ -666,14 +724,14 @@ export function VoiceCallModal({
       onClose()
     }
   }
-  const roundCall = `grid h-[76px] w-[76px] place-items-center rounded-full text-white transition ${short}h-16 ${short}w-16`
+  const roundCall = `grid h-[64px] w-[64px] place-items-center rounded-full text-white transition ${short}h-14 ${short}w-14`
 
   return (
     <div className="fixed inset-0 z-[1000] grid grid-cols-1 grid-rows-1 place-items-center bg-black/70 sm:p-4">
-      <div className="anim-rise flex h-full w-full flex-col overflow-hidden bg-gradient-to-b from-[#3a4250] via-[#1d222b] to-[#0b0d11] text-white sm:h-[760px] sm:max-h-full sm:max-w-[375px] sm:rounded-[48px] sm:border-[6px] sm:border-black sm:shadow-2xl">
+      <div className="anim-rise flex h-full w-full flex-col overflow-hidden bg-gradient-to-b from-[#3a4250] via-[#1d222b] to-[#0b0d11] text-white sm:h-[630px] sm:max-h-full sm:max-w-[325px] sm:rounded-[38px] sm:border-[5px] sm:border-black sm:shadow-2xl">
         {/* Caller identity */}
-        <div className={`shrink-0 px-6 pt-16 text-center ${short}pt-5`}>
-          <h2 className="text-[34px] font-light leading-tight tracking-tight [@media(max-height:640px)]:text-2xl">LifelineX</h2>
+        <div className={`shrink-0 px-6 pt-12 text-center ${short}pt-5`}>
+          <h2 className="text-[28px] font-light leading-tight tracking-tight [@media(max-height:640px)]:text-2xl">LifelineX</h2>
           <p className="mt-1 text-base text-white/65 tabular-nums">
             {stage === 'connected'
               ? formatCallTime(callSeconds)
