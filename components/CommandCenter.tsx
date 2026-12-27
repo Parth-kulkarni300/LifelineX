@@ -80,6 +80,9 @@ export function CommandCenter({ profile }: { profile: UserProfile }) {
   const [seeding, setSeeding] = useState(false)
   const [leftOpen, setLeftOpen] = useState(true)
   const [rightOpen, setRightOpen] = useState(true)
+  useEffect(() => {
+    if (window.innerWidth < 768) setRightOpen(false)
+  }, [])
   const [feedback, setFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(null)
 
   // Quick area search bar inside left sidebar above hazards
@@ -349,7 +352,7 @@ export function CommandCenter({ profile }: { profile: UserProfile }) {
       <div className="pointer-events-none relative z-20 flex min-h-0 flex-1 items-stretch justify-between gap-3 p-3">
         {/* PANEL 2: LEFT FLOATING GLASS SIDEBAR (COLLAPSIBLE + VISIBLE SCROLLBAR) */}
         {leftOpen ? (
-          <aside className="glass-panel custom-scroll pointer-events-auto flex w-[305px] shrink-0 flex-col rounded-2xl p-4 transition-all">
+          <aside className="glass-panel custom-scroll pointer-events-auto flex w-[260px] max-w-full shrink-0 flex-col lg:w-[305px] rounded-2xl p-4 transition-all">
             <div className="mb-3 flex items-center justify-between border-b border-slate-200/80 pb-2.5">
               <h2 className="text-[11px] font-extrabold uppercase tracking-[0.12em] text-slate-900">
                 Hazard Response Controls
@@ -566,7 +569,10 @@ export function CommandCenter({ profile }: { profile: UserProfile }) {
           <div className="pointer-events-auto flex shrink-0 items-start">
             <button
               type="button"
-              onClick={() => setLeftOpen(true)}
+              onClick={() => {
+                setLeftOpen(true)
+                if (window.innerWidth < 768) setRightOpen(false)
+              }}
               className="glass-panel inline-flex cursor-pointer items-center gap-1.5 rounded-xl px-3 py-2 text-xs font-bold text-slate-800 transition hover:bg-white"
               title="Open controls"
             >
@@ -576,9 +582,9 @@ export function CommandCenter({ profile }: { profile: UserProfile }) {
         )}
 
         {/* PANEL 4: CENTER BOTTOM FLOATING GLASS OPEN-METEO BAR */}
-        <div className="hidden min-w-0 flex-1 items-end justify-center self-end px-2 md:flex">
-          <section className="glass-panel pointer-events-auto w-full max-w-[820px] rounded-2xl px-6 py-4">
-            <div className="mb-2.5 flex items-center justify-between">
+        <div className="@container hidden min-w-0 flex-1 items-end justify-center self-end md:flex">
+          <section className="glass-panel pointer-events-auto max-h-full w-full max-w-[820px] overflow-y-auto rounded-2xl px-4 py-4 @2xl:px-6">
+            <div className="mb-2.5 flex flex-wrap items-center justify-between gap-1">
               <div className="flex items-center gap-2">
                 <span className={`h-2 w-2 rounded-full ${weatherAdvisory ? 'animate-pulse bg-amber-500' : 'bg-emerald-500'}`} />
                 <span className="text-[11px] font-extrabold uppercase tracking-[0.1em] text-slate-800">
@@ -591,8 +597,8 @@ export function CommandCenter({ profile }: { profile: UserProfile }) {
             </div>
 
             {hazards ? (
-              <div className="grid grid-cols-5 divide-x divide-slate-300/60">
-                <div className="pr-4">
+              <div className="grid grid-cols-2 gap-x-3 gap-y-3 @md:grid-cols-3 @2xl:grid-cols-5">
+                <div>
                   <div className="flex items-center gap-1.5 text-[11px] font-semibold text-slate-600">
                     <Gauge className="h-3.5 w-3.5 text-slate-500" /> Air Quality
                   </div>
@@ -602,7 +608,7 @@ export function CommandCenter({ profile }: { profile: UserProfile }) {
                   <div className="text-[10.5px] text-slate-600">PM2.5 {hazards.air_quality.pm2_5}</div>
                 </div>
 
-                <div className="px-4">
+                <div>
                   <div className="flex items-center gap-1.5 text-[11px] font-semibold text-slate-600">
                     <Thermometer className="h-3.5 w-3.5 text-orange-500" /> Apparent Temp
                   </div>
@@ -612,7 +618,7 @@ export function CommandCenter({ profile }: { profile: UserProfile }) {
                   <div className="truncate text-[10.5px] text-slate-600">{hazards.weather.condition}</div>
                 </div>
 
-                <div className="px-4">
+                <div>
                   <div className="flex items-center gap-1.5 text-[11px] font-semibold text-slate-600">
                     <CloudRain className="h-3.5 w-3.5 text-sky-500" /> Rainfall Rate
                   </div>
@@ -622,7 +628,7 @@ export function CommandCenter({ profile }: { profile: UserProfile }) {
                   <div className="text-[10.5px] text-slate-600">24h: {hazards.weather.next_24h_rain_mm} mm</div>
                 </div>
 
-                <div className="px-4">
+                <div>
                   <div className="flex items-center gap-1.5 text-[11px] font-semibold text-slate-600">
                     <Wind className="h-3.5 w-3.5 text-teal-500" /> Risk Index
                   </div>
@@ -636,7 +642,7 @@ export function CommandCenter({ profile }: { profile: UserProfile }) {
                   <div className="text-[10.5px] font-semibold text-slate-600">{hazards.overall_level}</div>
                 </div>
 
-                <div className="pl-4">
+                <div>
                   <div className="flex items-center gap-1.5 text-[11px] font-semibold text-slate-600">
                     <Sparkles className="h-3.5 w-3.5 text-amber-500" /> Trigger Advisory
                   </div>
@@ -656,7 +662,7 @@ export function CommandCenter({ profile }: { profile: UserProfile }) {
 
         {/* PANEL 3: RIGHT FLOATING GLASS SIDEBAR (COLLAPSIBLE, DANGER ONLY!) */}
         {rightOpen ? (
-          <aside className="glass-panel pointer-events-auto hidden w-[325px] shrink-0 flex-col overflow-hidden rounded-2xl md:flex">
+          <aside className="glass-panel pointer-events-auto ml-auto flex w-[260px] max-w-full shrink-0 flex-col overflow-hidden rounded-2xl lg:w-[325px]">
             <div className="flex shrink-0 items-center justify-between border-b border-slate-200/80 px-4 py-3.5">
               <div className="flex items-center gap-2">
                 <button
@@ -831,10 +837,13 @@ export function CommandCenter({ profile }: { profile: UserProfile }) {
           </div>
         </aside>
         ) : (
-          <div className="pointer-events-auto hidden shrink-0 items-start md:flex">
+          <div className="pointer-events-auto ml-auto flex shrink-0 items-start">
             <button
               type="button"
-              onClick={() => setRightOpen(true)}
+              onClick={() => {
+                setRightOpen(true)
+                if (window.innerWidth < 768) setLeftOpen(false)
+              }}
               className="glass-panel inline-flex cursor-pointer items-center gap-1.5 rounded-xl px-3 py-2 text-xs font-bold text-slate-800 transition hover:bg-white"
               title="Open rescue queue"
             >

@@ -241,9 +241,21 @@ def _fallback_triage(
         "பாதுகாப்பாக", "நலமாக", "নিরাপদ", "ভালো আছি",
     ]
 
-    is_crit = any(k in t for k in critical_kw)
+    # Plain "I am not safe / please help" must always reach the rescue queue
+    unsafe_kw = [
+        "unsafe", "in danger", "need help", "please help", "help me", "save me", "rescue",
+        "water is inside", "water inside", "no estoy a salvo", "no estoy bien",
+        "सुरक्षित नहीं", "खतरे में", "सुरक्षित नाही", "धोक्यात",
+        "பாதுகாப்பாக இல்லை", "নিরাপদ নই",
+    ]
+    # Drop "I don't need help / rescue" before matching
+    t_unsafe = re.sub(r"\b(no|not|don'?t|do not)\s+(need|needs|require)\s+(any\s+)?(help|rescue)\b", "", t)
+    is_unsafe = any(k in t_unsafe for k in unsafe_kw) or bool(re.search(r"\bnot\s+(\w+\s+)?safe\b", t))
+
+    is_crit = is_unsafe or any(k in t_unsafe for k in critical_kw)
     is_warn = any(k in t for k in warning_kw)
-    is_safe = any(k in t for k in safe_kw) and not is_crit and not is_warn
+    says_safe = any(k in t for k in safe_kw) or bool(re.search(r"\b(am|are|i'm|we're)\s+(\w+\s+)?safe\b", t))
+    is_safe = says_safe and not is_crit and not is_warn
 
     # Extract simple people count
     m_people = re.search(r"\b(\d{1,2})\s*(people|person|of us|adults|kids|children|log|लोग|personas)?\b", t)

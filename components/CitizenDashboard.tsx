@@ -70,6 +70,7 @@ export function CitizenDashboard({
   const [activeCall, setActiveCall] = useState<CallDoc | null>(null)
   const [history, setHistory] = useState<CallDoc[]>([])
   const [dismissedCallKey, setDismissedCallKey] = useState<string | null>(null)
+  const [heldCallKey, setHeldCallKey] = useState<string | null>(null)
   const [safeToast, setSafeToast] = useState(false)
 
   // Emergency SOS confirmation modal
@@ -135,7 +136,10 @@ export function CitizenDashboard({
     () => (activeCall ? `${activeCall.campaignId}_${activeCall.citizenUid}` : null),
     [activeCall]
   )
-  const showRealCallModal = Boolean(activeCall && activeCall.status === 'calling' && callKey !== dismissedCallKey)
+  // An answered (or timed-out) call stays on screen after its status changes, until the citizen closes it
+  const showRealCallModal = Boolean(
+    activeCall && (activeCall.status === 'calling' || callKey === heldCallKey) && callKey !== dismissedCallKey
+  )
   const visibleHistory = useMemo(() => {
     const byCampaign = new Map<string, CallDoc>()
     for (const h of history) {
@@ -841,7 +845,9 @@ export function CitizenDashboard({
       {/* Real Incoming Emergency Call Modal */}
       {showRealCallModal && activeCall && activeCampaign && (
         <VoiceCallModal
+          key={callKey}
           call={activeCall}
+          onHold={() => setHeldCallKey(callKey)}
           hazardScore={activeCampaign.hazardScore}
           lang={language}
           onClose={() => setDismissedCallKey(callKey)}

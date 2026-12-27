@@ -2,30 +2,24 @@
 
 import { useEffect, useRef, useState } from 'react'
 import {
-  CheckCircle2,
-  MessageSquare,
-  Mic,
+  Captions,
+  Keyboard,
   MicOff,
   Phone,
-  PhoneOff,
-  Radio,
   RotateCcw,
   Send,
-  Subtitles,
   Volume2,
-  VolumeX,
 } from 'lucide-react'
 import { CallDoc, CallMessage, SupportedLang } from '@/lib/types'
 import { getSpeechLocale, HAZARD_META } from '@/lib/i18n'
 import { markCallOutcome, updateCallAfterTurn } from '@/lib/db'
-import { LiveWaveform } from './HazardBadge'
 
 interface SpeechRecLike {
   lang: string
   continuous: boolean
   interimResults: boolean
   onresult: ((ev: { resultIndex: number; results: ArrayLike<ArrayLike<{ transcript: string }>> }) => void) | null
-  onerror: (() => void) | null
+  onerror: ((ev?: { error?: string }) => void) | null
   onend: (() => void) | null
   start: () => void
   stop: () => void
@@ -96,11 +90,13 @@ export function VoiceCallModal({
   hazardScore,
   lang,
   onClose,
+  onHold,
 }: {
   call: CallDoc
   hazardScore: number
   lang: SupportedLang
   onClose: () => void
+  onHold: () => void
 }) {
   const firstName = (call.name || '').trim().split(/\s+/)[0] || 'there'
   const safeOpening = (call.openingPrompt || '')
@@ -116,17 +112,16 @@ export function VoiceCallModal({
       : [{ role: 'ai', text: safeOpening, timestamp: new Date().toISOString() }]
   )
   const [input, setInput] = useState('')
-  const [liveHearing, setLiveHearing] = useState('')
   const [showTextBox, setShowTextBox] = useState(false)
   const [showCaptions, setShowCaptions] = useState(false)
   const [listening, setListening] = useState(false)
   const [sending, setSending] = useState(false)
   const [speaking, setSpeaking] = useState(false)
   const [muted, setMuted] = useState(false)
+  const [micOff, setMicOff] = useState(false)
   const [done, setDone] = useState(false)
   const [lastCallStatus, setLastCallStatus] = useState<'calling' | 'help' | 'safe'>('calling')
   const [endedReason, setEndedReason] = useState<'escalated' | 'completed'>('escalated')
-  const [voiceEngine, setVoiceEngine] = useState<string>('')
   const [lastSpoken, setLastSpoken] = useState<string>(safeOpening)
 
   const recRef = useRef<SpeechRecLike | null>(null)
@@ -139,20 +134,24 @@ export function VoiceCallModal({
   // Live refs so auto-listen callbacks never read stale state
   const stageRef = useRef(stage)
   const mutedRef = useRef(muted)
+  const micOffRef = useRef(micOff)
   const showTextRef = useRef(showTextBox)
   const doneRef = useRef(done)
   const messagesRef = useRef(messages)
   const sendingRef = useRef(sending)
+  const callStatusRef = useRef(call.status)
   const unmountedRef = useRef(false)
   const autoCloseTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const autoListenTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
 
   stageRef.current = stage
   mutedRef.current = muted
+  micOffRef.current = micOff
   showTextRef.current = showTextBox
   doneRef.current = done
   messagesRef.current = messages
   sendingRef.current = sending
+  callStatusRef.current = call.status
 
   const meta = HAZARD_META[call.hazard] || HAZARD_META.custom
 
@@ -200,18 +199,14 @@ export function VoiceCallModal({
     setSpeaking(false)
   }
 
-  const scheduleAutoListen = () => {
+  const scheduleAutoListen = (delay = 220) => {
     stopAutoListenTimer()
     if (unmountedRef.current) return
-    if (stageRef.current !== 'connected' || mutedRef.current || showTextRef.current || doneRef.current || sendingRef.current) {
-      return
-    }
-    // Seamlessly re-open mic right after dispatcher finishes speaking — real ongoing phone call!
     autoListenTimerRef.current = setTimeout(() => {
-      if (stageRef.current === 'connected' && !mutedRef.current && !showTextRef.current && !doneRef.current && !sendingRef.current) {
+      if (stageRef.current === 'connected' && !micOffRef.current && !showTextRef.current && !doneRef.current && !sendingRef.current) {
         startMic()
       }
-    }, 220)
+    }, delay)
   }
 
   // Prefetch the opening Sarah/Shivani neural voice audio while ringing so Answer plays INSTANTLY
@@ -260,6 +255,7 @@ export function VoiceCallModal({
   useEffect(() => {
     if (stage !== 'ringing') return
     if (secondsLeft <= 0) {
+      onHold()
       setEndedReason('escalated')
       markCallOutcome(
         call.campaignId,
@@ -325,7 +321,6 @@ export function VoiceCallModal({
         setSpeaking(false)
         handleAfterDispatcherSpoke()
       }
-      setVoiceEngine('Browser backup')
       setSpeaking(true)
       window.speechSynthesis.speak(utter)
     } catch {
@@ -337,7 +332,6 @@ export function VoiceCallModal({
   const playAudioBlob = async (blob: Blob, provider: string, fallbackText: string, onStart?: () => void) => {
     const url = URL.createObjectURL(blob)
     audioUrlRef.current = url
-    setVoiceEngine(provider === 'elevenlabs' ? 'ElevenLabs HD' : provider === 'gnani' ? 'Gnani Timbre v3' : 'Neural Voice')
     const audio = new Audio(url)
     audioRef.current = audio
     audio.onended = () => {
@@ -390,7 +384,7 @@ export function VoiceCallModal({
   }
 
   const startMic = () => {
-    if (typeof window === 'undefined' || recRef.current) return
+    if (typeof window === 'undefined' || recRef.current || micOffRef.current) return
     const win = window as unknown as {
       SpeechRecognition?: new () => SpeechRecLike
       webkitSpeechRecognition?: new () => SpeechRecLike
@@ -410,26 +404,26 @@ export function VoiceCallModal({
       let tr = ''
       for (let i = ev.resultIndex; i < ev.results.length; i++) tr += ev.results[i][0].transcript
       latest = tr.trim()
-      setLiveHearing(latest)
     }
-    rec.onerror = () => {
-      recRef.current = null
-      setListening(false)
-      setLiveHearing('')
+    rec.onerror = (ev) => {
+      // Silence is normal on a phone line; anything else means the mic cannot be used
+      if (ev?.error === 'no-speech' || ev?.error === 'aborted') return
+      micOffRef.current = true
+      setMicOff(true)
+      setShowTextBox(true)
     }
     rec.onend = () => {
+      // recRef is cleared first when we stop the mic ourselves (mute, hang up, typing)
+      if (recRef.current !== rec) return
       recRef.current = null
       setListening(false)
-      const spoken = latest
-      setLiveHearing('')
-      if (spoken && stageRef.current === 'connected') {
-        void sendMessage(spoken)
-      }
+      if (stageRef.current !== 'connected') return
+      if (latest) void sendMessage(latest)
+      else scheduleAutoListen(800)
     }
     try {
       recRef.current = rec
       setListening(true)
-      setLiveHearing('')
       rec.start()
     } catch {
       recRef.current = null
@@ -438,14 +432,15 @@ export function VoiceCallModal({
   }
 
   const toggleMic = () => {
-    if (listening) {
-      stopMic()
-      return
-    }
-    startMic()
+    const next = !micOff
+    setMicOff(next)
+    micOffRef.current = next
+    if (next) stopMic()
+    else if (!speaking) scheduleAutoListen()
   }
 
   const handleAnswer = async () => {
+    onHold()
     setStage('connected')
     stageRef.current = 'connected'
     setLastSpoken(safeOpening)
@@ -515,8 +510,9 @@ export function VoiceCallModal({
         const aiReply = json.ai?.reply || 'Copy — stay with me, are you safe right now?'
         const aiMsg: CallMessage = { role: 'ai', text: aiReply, timestamp: new Date().toISOString() }
         const fullHistory = [...nextHistory, aiMsg]
+        // A follow-up reply that is merely inconclusive must not pull someone out of the rescue queue
         const nextStatus: 'calling' | 'help' | 'safe' =
-          json.status === 'safe' ? 'safe' : json.status === 'help' ? 'help' : 'calling'
+          json.status === 'safe' ? 'safe' : json.status === 'help' || callStatusRef.current === 'help' ? 'help' : 'calling'
 
         setLastSpoken(aiReply)
 
@@ -560,6 +556,7 @@ export function VoiceCallModal({
       } else {
         setSending(false)
         sendingRef.current = false
+        scheduleAutoListen()
       }
     } catch {
       const fallbackMsg = 'Network interruption. If you are in immediate danger, dial official emergency services now.'
@@ -569,309 +566,167 @@ export function VoiceCallModal({
     }
   }
 
-  const activeState = speaking ? 'speaking' : listening ? 'listening' : sending ? 'responding' : 'live'
-  const waveColor =
-    activeState === 'speaking' ? '#f87171' : activeState === 'listening' ? '#34d399' : '#94a3b8'
+  const short = '[@media(max-height:640px)]:'
+  const roundKey = (active: boolean) =>
+    `grid h-[68px] w-[68px] cursor-pointer place-items-center rounded-full transition [@media(max-height:640px)]:h-12 [@media(max-height:640px)]:w-12 ${
+      active ? 'bg-white text-slate-900' : 'bg-white/15 text-white hover:bg-white/25'
+    }`
+  const callKeys = [
+    { label: 'mute', icon: <MicOff className="h-7 w-7" />, active: micOff, press: toggleMic },
+    {
+      label: 'keyboard',
+      icon: <Keyboard className="h-7 w-7" />,
+      active: showTextBox,
+      press: () => {
+        const next = !showTextBox
+        setShowTextBox(next)
+        showTextRef.current = next
+        if (next) stopMic()
+        else scheduleAutoListen()
+      },
+    },
+    {
+      label: 'speaker',
+      icon: <Volume2 className="h-7 w-7" />,
+      active: !muted,
+      press: () => {
+        const next = !muted
+        setMuted(next)
+        mutedRef.current = next
+        if (next) {
+          stopAudio()
+          scheduleAutoListen()
+        }
+      },
+    },
+    { label: 'captions', icon: <Captions className="h-7 w-7" />, active: showCaptions, press: () => setShowCaptions((v) => !v) },
+    {
+      label: 'repeat',
+      icon: <RotateCcw className="h-7 w-7" />,
+      active: false,
+      press: () => {
+        stopMic()
+        void speakText(lastSpoken, lastCallStatus === 'safe' ? 'reassuring' : 'urgent')
+      },
+    },
+  ]
+  const hangUp = () => {
+    stopMic()
+    stopAudio()
+    if (done) {
+      setEndedReason('completed')
+      setStage('ended')
+    } else {
+      onClose()
+    }
+  }
+  const roundCall = `grid h-[76px] w-[76px] place-items-center rounded-full text-white transition ${short}h-16 ${short}w-16`
 
   return (
-    <div className="fixed inset-0 z-[1000] grid place-items-center bg-slate-950/70 p-4 backdrop-blur-sm">
-      <div className="anim-rise flex h-[620px] max-h-[92vh] w-full max-w-[390px] flex-col overflow-hidden rounded-[28px] border border-white/15 bg-gradient-to-b from-slate-900 via-slate-900 to-slate-950 text-white shadow-[0_32px_90px_-12px_rgba(0,0,0,0.65)]">
-        {/* Top Call Bar */}
-        <div className="flex items-center justify-between px-6 pt-5 pb-2">
-          <div className="flex items-center gap-2">
-            <span className="h-2 w-2 rounded-full bg-emerald-400 animate-pulse" />
-            <span className="text-[11px] font-semibold uppercase tracking-[0.14em] text-slate-300 tabular-nums">
-              {stage === 'connected' ? `Live · ${formatCallTime(callSeconds)}` : `Emergency · ${meta.short}`}
-            </span>
-          </div>
-          {voiceEngine && stage === 'connected' && (
-            <span className="rounded-full border border-white/15 bg-white/10 px-2.5 py-0.5 text-[10px] font-semibold text-slate-200">
-              {voiceEngine}
-            </span>
-          )}
+    <div className="fixed inset-0 z-[1000] grid grid-cols-1 grid-rows-1 place-items-center bg-black/70 sm:p-4">
+      <div className="anim-rise flex h-full w-full flex-col overflow-hidden bg-gradient-to-b from-[#3a4250] via-[#1d222b] to-[#0b0d11] text-white sm:h-[760px] sm:max-h-full sm:max-w-[375px] sm:rounded-[48px] sm:border-[6px] sm:border-black sm:shadow-2xl">
+        {/* Caller identity */}
+        <div className={`shrink-0 px-6 pt-16 text-center ${short}pt-5`}>
+          <h2 className="text-[34px] font-light leading-tight tracking-tight [@media(max-height:640px)]:text-2xl">LifelineX</h2>
+          <p className="mt-1 text-base text-white/65 tabular-nums">
+            {stage === 'connected'
+              ? formatCallTime(callSeconds)
+              : stage === 'ended'
+              ? 'call ended'
+              : `Emergency · ${call.customReason || meta.label}`}
+          </p>
         </div>
 
-        {/* RINGING */}
         {stage === 'ringing' && (
-          <div className="flex flex-1 flex-col items-center justify-between px-7 py-10 text-center">
-            <div>
-              <div className="relative mx-auto mb-8 grid h-28 w-28 place-items-center">
-                <span className="anim-pulse-soft absolute inset-0 rounded-full bg-red-500/25" />
-                <span className="anim-pulse-soft absolute inset-3 rounded-full bg-red-500/20" />
-                <span className="relative grid h-20 w-20 place-items-center rounded-full bg-red-600 text-white shadow-xl shadow-red-600/40">
-                  <Radio className="h-9 w-9" />
-                </span>
-              </div>
-              <p className="text-[11px] font-bold uppercase tracking-[0.16em] text-red-400">Incoming Voice Call</p>
-              <h2 className="mt-2 text-2xl font-bold tracking-tight text-white">LifelineX Dispatch</h2>
-              <p className="mt-1 text-sm text-slate-400">{meta.label}</p>
-              {call.customReason && (
-                <p className="mt-4 rounded-xl border border-red-500/30 bg-red-500/10 px-3.5 py-2 text-xs font-medium text-red-200">
-                  {call.customReason}
-                </p>
-              )}
-              <p className="mt-6 text-xs text-slate-400">
-                Escalating to responders in{' '}
-                <strong className="font-semibold text-white tabular-nums">{secondsLeft}s</strong>
-              </p>
-              <div className="mx-auto mt-2 h-1 w-44 overflow-hidden rounded-full bg-white/10">
-                <div
-                  className="h-full bg-red-500 transition-all duration-1000"
-                  style={{ width: `${(secondsLeft / 30) * 100}%` }}
-                />
-              </div>
-            </div>
-
-            <div className="flex w-full items-center justify-center gap-14 pb-2">
+          <div className={`flex min-h-0 flex-1 flex-col justify-end px-10 pb-14 ${short}pb-5`}>
+            <p className="mb-8 text-center text-xs text-white/45 tabular-nums [@media(max-height:640px)]:mb-4">
+              Responders are alerted if unanswered in {secondsLeft}s
+            </p>
+            <div className="flex items-end justify-between">
               <button type="button" onClick={handleDecline} className="flex cursor-pointer flex-col items-center gap-2.5">
-                <span className="grid h-16 w-16 place-items-center rounded-full bg-red-600 text-white shadow-lg shadow-red-600/35 transition hover:bg-red-500">
-                  <PhoneOff className="h-7 w-7" />
+                <span className={`${roundCall} bg-[#ff3b30] hover:brightness-110`}>
+                  <Phone className="h-8 w-8 rotate-[135deg] fill-current" />
                 </span>
-                <span className="text-xs font-medium text-slate-300">Decline</span>
+                <span className="text-sm">Decline</span>
               </button>
               <button type="button" onClick={handleAnswer} className="flex cursor-pointer flex-col items-center gap-2.5">
-                <span className="grid h-16 w-16 place-items-center rounded-full bg-emerald-500 text-white shadow-lg shadow-emerald-500/35 transition hover:bg-emerald-400">
-                  <Phone className="h-7 w-7" />
+                <span className={`${roundCall} bg-[#34c759] hover:brightness-110`}>
+                  <Phone className="h-8 w-8 fill-current" />
                 </span>
-                <span className="text-xs font-medium text-slate-300">Answer</span>
+                <span className="text-sm">Accept</span>
               </button>
             </div>
           </div>
         )}
 
-        {/* CONNECTED — Real Live Hands-Free Phone Call */}
         {stage === 'connected' && (
-          <div className="flex flex-1 flex-col justify-between overflow-hidden px-6 pb-6 pt-3">
-            {/* Caller Identity + Breathing Voice Orb */}
-            <div className="flex flex-col items-center text-center">
-              <h2 className="text-xl font-bold tracking-tight text-white">LifelineX Dispatch</h2>
-              <p className="mt-1 text-xs font-medium text-slate-400">
-                {lastCallStatus === 'help'
-                  ? 'Rescue unit flagged'
-                  : lastCallStatus === 'safe'
-                  ? 'Confirmed safe'
-                  : meta.label}
-              </p>
-
-              <div className="relative my-7 grid h-36 w-36 place-items-center">
-                {activeState === 'speaking' && (
-                  <>
-                    <span className="anim-pulse-soft absolute inset-0 rounded-full bg-red-500/20" />
-                    <span className="absolute inset-3 rounded-full border border-red-400/40 bg-red-500/10" />
-                  </>
-                )}
-                {activeState === 'listening' && (
-                  <>
-                    <span className="anim-pulse-soft absolute inset-0 rounded-full bg-emerald-500/25" />
-                    <span className="absolute inset-3 rounded-full border border-emerald-400/45 bg-emerald-500/10" />
-                  </>
-                )}
-                {activeState === 'responding' && (
-                  <span className="anim-pulse-soft absolute inset-2 rounded-full bg-white/10" />
-                )}
-                <div
-                  className={`relative grid h-24 w-24 place-items-center rounded-full border transition-all duration-300 ${
-                    activeState === 'speaking'
-                      ? 'border-red-400/60 bg-red-600/90 shadow-[0_0_40px_rgba(239,68,68,0.45)]'
-                      : activeState === 'listening'
-                      ? 'border-emerald-400/60 bg-emerald-600/90 shadow-[0_0_40px_rgba(16,185,129,0.45)]'
-                      : 'border-white/20 bg-slate-800/90'
-                  }`}
-                >
-                  {activeState === 'listening' ? (
-                    <Mic className="h-9 w-9 text-white" />
-                  ) : (
-                    <Radio className="h-9 w-9 text-white" />
-                  )}
+          <div className={`flex min-h-0 flex-1 flex-col px-6 pb-12 ${short}pb-4`}>
+            <div className="flex min-h-0 flex-1 flex-col justify-end overflow-y-auto">
+              {showCaptions && (
+                <div ref={scrollRef} className="my-3 max-h-40 overflow-y-auto text-sm leading-relaxed">
+                  {messages.map((m, idx) => (
+                    <p key={idx} className="mb-2">
+                      <span className="mr-1.5 text-white/45">{m.role === 'user' ? 'You' : 'LifelineX'}</span>
+                      {m.text}
+                    </p>
+                  ))}
                 </div>
-              </div>
-
-              <div className="flex flex-col items-center gap-2">
-                <LiveWaveform
-                  active={activeState === 'speaking' || activeState === 'listening' || activeState === 'responding'}
-                  color={waveColor}
-                  bars={12}
-                />
-                <span className="text-xs font-medium text-slate-300">
-                  {activeState === 'speaking'
-                    ? 'On the line…'
-                    : activeState === 'listening'
-                    ? 'Listening to you…'
-                    : activeState === 'responding'
-                    ? 'Hold on…'
-                    : 'Tap mic to speak'}
-                </span>
-                {/* Subtle whisper of ONLY the citizen's own voice while speaking */}
-                {listening && liveHearing && (
-                  <p className="mt-1 max-w-[290px] truncate rounded-full bg-emerald-500/15 px-3 py-1 text-[11px] text-emerald-200">
-                    “{liveHearing}”
-                  </p>
-                )}
-              </div>
+              )}
+              {showTextBox && (
+                <div className="my-3 flex shrink-0 items-center gap-2 rounded-full bg-white/15 p-1.5">
+                  <input
+                    value={input}
+                    onChange={(e) => setInput(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') void sendMessage()
+                    }}
+                    placeholder="Type if you can't speak"
+                    autoFocus
+                    className="min-w-0 flex-1 bg-transparent px-3 py-1.5 text-sm placeholder:text-white/45 focus:outline-none"
+                  />
+                  <button
+                    type="button"
+                    aria-label="Send"
+                    onClick={() => void sendMessage()}
+                    disabled={sending || !input.trim()}
+                    className="grid h-9 w-9 shrink-0 cursor-pointer place-items-center rounded-full bg-[#34c759] disabled:opacity-40"
+                  >
+                    <Send className="h-4 w-4" />
+                  </button>
+                </div>
+              )}
             </div>
 
-            {/* Optional Captions Drawer (hidden by default so call feels pure audio) */}
-            {showCaptions && (
-              <div
-                ref={scrollRef}
-                className="my-2.5 max-h-32 overflow-y-auto rounded-2xl border border-white/10 bg-black/35 px-3.5 py-2.5 text-xs leading-relaxed text-slate-200"
-              >
-                {messages.map((m, idx) => (
-                  <p key={idx} className={m.role === 'user' ? 'mb-1.5 text-emerald-300' : 'mb-1.5 text-slate-100'}>
-                    <span className="mr-1.5 text-[10px] font-bold uppercase tracking-wider text-slate-400">
-                      {m.role === 'user' ? 'You:' : 'Dispatch:'}
-                    </span>
-                    {m.text}
-                  </p>
-                ))}
-                <button
-                  type="button"
-                  onClick={() => void speakText(lastSpoken, lastCallStatus === 'safe' ? 'reassuring' : 'urgent')}
-                  className="mt-1 inline-flex cursor-pointer items-center gap-1 text-[10.5px] font-semibold text-slate-400 hover:text-white"
-                >
-                  <RotateCcw className="h-3 w-3" /> Replay last voice
-                </button>
-              </div>
-            )}
+            <div className="flex shrink-0 flex-wrap justify-center gap-y-5 py-4 [@media(max-height:640px)]:gap-y-2 [@media(max-height:640px)]:py-2">
+              {callKeys.map((k) => (
+                <div key={k.label} className="flex w-1/3 flex-col items-center gap-1.5 [@media(max-height:640px)]:w-1/5">
+                  <button type="button" aria-label={k.label} aria-pressed={k.active} onClick={k.press} className={roundKey(k.active)}>
+                    {k.icon}
+                  </button>
+                  <span className="text-[13px] text-white/80">{k.label}</span>
+                </div>
+              ))}
+            </div>
 
-            {/* Optional Text Reply Bar (when citizen prefers to type instead of speaking) */}
-            {showTextBox && (
-              <div className="my-2.5 flex items-center gap-2 rounded-xl border border-white/15 bg-white/10 p-1.5">
-                <input
-                  value={input}
-                  onChange={(e) => setInput(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter') void sendMessage()
-                  }}
-                  placeholder="Type a message if you can't speak…"
-                  autoFocus
-                  className="min-w-0 flex-1 bg-transparent px-2.5 py-1.5 text-sm text-white placeholder:text-slate-400 focus:outline-none"
-                />
-                <button
-                  type="button"
-                  onClick={() => void sendMessage()}
-                  disabled={sending || !input.trim()}
-                  className="grid h-9 w-9 shrink-0 cursor-pointer place-items-center rounded-lg bg-emerald-500 text-white hover:bg-emerald-400 disabled:opacity-40"
-                >
-                  <Send className="h-4 w-4" />
-                </button>
-              </div>
-            )}
-
-            {/* Primary Phone Controls */}
-            <div className="pt-2">
-              <div className="mb-4 flex justify-center">
-                <button
-                  type="button"
-                  onClick={toggleMic}
-                  disabled={sending}
-                  className={`flex h-14 cursor-pointer items-center gap-2.5 rounded-full px-8 text-sm font-semibold transition disabled:opacity-50 ${
-                    listening
-                      ? 'bg-emerald-500 text-white shadow-lg shadow-emerald-500/35 hover:bg-emerald-400'
-                      : 'bg-white text-slate-900 shadow-lg hover:bg-slate-100'
-                  }`}
-                >
-                  {listening ? <MicOff className="h-4 w-4" /> : <Mic className="h-4 w-4" />}
-                  {listening ? 'Send Voice' : 'Speak Now'}
-                </button>
-              </div>
-
-              <div className="grid grid-cols-4 gap-2 text-center">
-                <button
-                  type="button"
-                  onClick={() => {
-                    const next = !muted
-                    setMuted(next)
-                    if (next) stopAudio()
-                  }}
-                  className={`flex cursor-pointer flex-col items-center gap-1 rounded-2xl py-2.5 transition ${
-                    muted ? 'bg-white/20 text-white' : 'bg-white/5 text-slate-300 hover:bg-white/10'
-                  }`}
-                >
-                  {muted ? <VolumeX className="h-4 w-4" /> : <Volume2 className="h-4 w-4" />}
-                  <span className="text-[10px] font-medium">{muted ? 'Muted' : 'Mute'}</span>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => setShowCaptions((v) => !v)}
-                  className={`flex cursor-pointer flex-col items-center gap-1 rounded-2xl py-2.5 transition ${
-                    showCaptions ? 'bg-white/20 text-white' : 'bg-white/5 text-slate-300 hover:bg-white/10'
-                  }`}
-                >
-                  <Subtitles className="h-4 w-4" />
-                  <span className="text-[10px] font-medium">Captions</span>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => {
-                    const next = !showTextBox
-                    setShowTextBox(next)
-                    if (next) stopMic()
-                  }}
-                  className={`flex cursor-pointer flex-col items-center gap-1 rounded-2xl py-2.5 transition ${
-                    showTextBox ? 'bg-white/20 text-white' : 'bg-white/5 text-slate-300 hover:bg-white/10'
-                  }`}
-                >
-                  <MessageSquare className="h-4 w-4" />
-                  <span className="text-[10px] font-medium">Text</span>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => {
-                    stopMic()
-                    stopAudio()
-                    if (done) {
-                      setEndedReason('completed')
-                      setStage('ended')
-                    } else {
-                      onClose()
-                    }
-                  }}
-                  className="flex cursor-pointer flex-col items-center gap-1 rounded-2xl bg-red-600 py-2.5 text-white shadow-md shadow-red-600/30 transition hover:bg-red-500"
-                >
-                  <PhoneOff className="h-4 w-4" />
-                  <span className="text-[10px] font-semibold">{done ? 'Finish' : 'End'}</span>
-                </button>
-              </div>
+            <div className="flex shrink-0 justify-center pt-2">
+              <button type="button" aria-label="End call" onClick={hangUp} className={`${roundCall} cursor-pointer bg-[#ff3b30] hover:brightness-110`}>
+                <Phone className="h-8 w-8 rotate-[135deg] fill-current" />
+              </button>
             </div>
           </div>
         )}
 
-        {/* ENDED */}
         {stage === 'ended' && (
-          <div className="flex flex-1 flex-col items-center justify-center px-8 text-center">
-            {endedReason === 'completed' ? (
-              <>
-                <div className="mb-4 grid h-16 w-16 place-items-center rounded-full bg-emerald-500/15 text-emerald-400">
-                  <CheckCircle2 className="h-8 w-8" />
-                </div>
-                <h3 className="text-xl font-bold text-white">Response Logged</h3>
-                <p className="mt-2 text-sm text-slate-400">
-                  {lastCallStatus === 'help'
-                    ? 'Your location and summary have been sent to your local emergency command desk.'
-                    : 'You are recorded as safe for this alert.'}
-                </p>
-              </>
-            ) : (
-              <>
-                <div className="mb-4 grid h-16 w-16 place-items-center rounded-full bg-amber-500/15 text-amber-400">
-                  <PhoneOff className="h-7 w-7" />
-                </div>
-                <h3 className="text-xl font-bold text-white">Call Escalated</h3>
-                <p className="mt-2 text-sm text-slate-400">
-                  No response was received within 30 seconds. Local responders have been notified for a welfare check.
-                </p>
-              </>
-            )}
-            <button
-              type="button"
-              onClick={onClose}
-              className="mt-7 w-full cursor-pointer rounded-full bg-white py-3 text-sm font-semibold text-slate-900 hover:bg-slate-100"
-            >
-              Done
+          <div className="flex min-h-0 flex-1 flex-col items-center overflow-y-auto px-8 py-6 text-center [justify-content:safe_center]">
+            <p className="text-sm leading-relaxed text-white/75">
+              {endedReason === 'completed'
+                ? lastCallStatus === 'help'
+                  ? 'Your location and details have been sent to the emergency command desk.'
+                  : 'You are recorded as safe for this alert.'
+                : 'The call was not answered. Local responders have been notified for a welfare check.'}
+            </p>
+            <button type="button" onClick={onClose} className="mt-8 w-full cursor-pointer rounded-full bg-white/15 py-3 text-sm font-medium hover:bg-white/25">
+              Close
             </button>
           </div>
         )}
