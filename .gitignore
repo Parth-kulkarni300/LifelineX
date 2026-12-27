@@ -29,3 +29,7 @@ backend/audio_tmp/
 Thumbs.db
 .vscode/
 .idea/
+
+# Firebase service-account keys (full database access)
+*firebase-adminsdk*.json
+serviceAccount*.json

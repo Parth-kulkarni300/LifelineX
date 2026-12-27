@@ -6,6 +6,7 @@ Only two trusted triggers can launch zone-wide calls:
   2. Verified authorities / registered caregivers (manual)
 """
 
+import asyncio
 import base64
 import html
 import json
@@ -26,6 +27,7 @@ from pydantic import BaseModel
 
 load_dotenv()
 
+from . import escalation
 from .geo import GLOBAL_PRESETS, haversine_km, compass_bearing
 from .hazards import fetch_live_hazards, geocode_place
 from .ai_agent import get_active_provider, get_opening_prompt, process_call_turn
@@ -42,6 +44,12 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+
+@app.on_event("startup")
+async def start_escalation_timer() -> None:
+    # Keep a reference so the task isn't garbage-collected
+    app.state.escalation_task = asyncio.create_task(escalation.run())
 
 
 class ConnectionManager:
@@ -186,6 +194,7 @@ async def health():
         "ai_provider": provider,
         "ai_model": model,
         "tts": get_tts_status(),
+        "escalation": escalation.get_status(),
         "timestamp": datetime.now(timezone.utc).isoformat(),
     }
 

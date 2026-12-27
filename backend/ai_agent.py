@@ -220,6 +220,7 @@ def _fallback_triage(
     critical_kw = [
         "trap", "trapped", "drown", "water entering", "rising", "bleed", "fell", "fall",
         "can't breathe", "cannot breathe", "chest pain", "unconscious", "injured", "stuck",
+        "broken", "hurt", "fire",
         "atrapado", "agua", "no puedo respirar", "caí", "herido", "ayuda",
         "फंस", "पानी", "डूब", "चोट", "गिर", "सांस", "मदद", "बचाओ",
         "अडक", "पाणी", "पड", "मदत", "वाचवा",
@@ -245,16 +246,24 @@ def _fallback_triage(
     unsafe_kw = [
         "unsafe", "in danger", "need help", "please help", "help me", "save me", "rescue",
         "water is inside", "water inside", "no estoy a salvo", "no estoy bien",
-        "सुरक्षित नहीं", "खतरे में", "सुरक्षित नाही", "धोक्यात",
+        "सुरक्षित नहीं", "खतरे में", "सुरक्षित नाही", "धोक्यात", "ठीक नहीं", "ठीक नाही", "बरे नाही",
         "பாதுகாப்பாக இல்லை", "নিরাপদ নই",
     ]
     # Drop "I don't need help / rescue" before matching
     t_unsafe = re.sub(r"\b(no|not|don'?t|do not)\s+(need|needs|require)\s+(any\s+)?(help|rescue)\b", "", t)
-    is_unsafe = any(k in t_unsafe for k in unsafe_kw) or bool(re.search(r"\bnot\s+(\w+\s+)?safe\b", t))
+    # "not okay", "isn't safe", "don't feel very good": a negated reassurance is a call for help
+    negated = re.search(
+        r"(\bnot|n't|\bnever|\bno longer)\s+([\w']+\s+){0,2}(safe|ok|okay|fine|good|alright|all right|well)\b",
+        t.replace("\u2019", "'"),
+    )
+    is_unsafe = any(k in t_unsafe for k in unsafe_kw) or bool(negated)
 
     is_crit = is_unsafe or any(k in t_unsafe for k in critical_kw)
     is_warn = any(k in t for k in warning_kw)
-    says_safe = any(k in t for k in safe_kw) or bool(re.search(r"\b(am|are|i'm|we're)\s+(\w+\s+)?safe\b", t))
+    # English and Spanish phrases must match whole words ("broken" is not "ok")
+    says_safe = any(
+        re.search(rf"\b{re.escape(k)}\b", t) if k.isascii() else k in t for k in safe_kw
+    ) or bool(re.search(r"\b(am|are|i'm|we're)\s+(\w+\s+)?safe\b", t))
     is_safe = says_safe and not is_crit and not is_warn
 
     # Extract simple people count

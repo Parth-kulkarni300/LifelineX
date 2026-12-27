@@ -139,5 +139,6 @@ export interface CallDoc {
   aiModel: string | null
   dspMetrics: DspMetrics | null
   priorityScore: number
+  answeredAt?: string
   updatedAt: string
 }

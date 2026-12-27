@@ -12,7 +12,7 @@ import {
 } from 'lucide-react'
 import { CallDoc, CallMessage, SupportedLang } from '@/lib/types'
 import { getSpeechLocale, HAZARD_META } from '@/lib/i18n'
-import { markCallOutcome, updateCallAfterTurn } from '@/lib/db'
+import { markCallAnswered, markCallOutcome, updateCallAfterTurn } from '@/lib/db'
 
 interface SpeechRecLike {
   lang: string
@@ -121,6 +121,10 @@ export function VoiceCallModal({
   const [micOff, setMicOff] = useState(false)
   const [done, setDone] = useState(false)
   const [lastCallStatus, setLastCallStatus] = useState<'calling' | 'help' | 'safe'>('calling')
+  // Whether the citizen's latest status has reached the command desk
+  const [saveState, setSaveState] = useState<'idle' | 'sending' | 'saved' | 'failed'>('idle')
+  const saveSeqRef = useRef(0)
+  const escalatedRef = useRef(false)
   const [endedReason, setEndedReason] = useState<'escalated' | 'completed'>('escalated')
   const [lastSpoken, setLastSpoken] = useState<string>(safeOpening)
 
@@ -252,20 +256,51 @@ export function VoiceCallModal({
     return () => clearInterval(iv)
   }, [stage, muted])
 
+  // Retries a write and reports failure. A newer save supersedes an older one, so a retry never restores stale status.
+  // Offline writes neither resolve nor reject, so anything unconfirmed after 8s counts as not delivered.
+  const saveCall = (write: () => Promise<void>): Promise<boolean> => {
+    const seq = ++saveSeqRef.current
+    const isLatest = () => seq === saveSeqRef.current
+    const pause = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms))
+    setSaveState((prev) => (prev === 'failed' ? prev : 'sending'))
+    const slow = setTimeout(() => {
+      if (isLatest()) setSaveState('failed')
+    }, 8000)
+    const attempts = (async () => {
+      for (let attempt = 1; attempt <= 3 && isLatest(); attempt++) {
+        try {
+          await write()
+          if (isLatest()) setSaveState('saved')
+          return true
+        } catch (err) {
+          console.error('[LifelineX] saving call status failed:', err)
+          if (attempt < 3) await pause(attempt * 1000)
+        }
+      }
+      if (isLatest()) setSaveState('failed')
+      return false
+    })().finally(() => clearTimeout(slow))
+    return Promise.race([attempts, pause(8000).then(() => false)])
+  }
+
   useEffect(() => {
     if (stage !== 'ringing') return
     if (secondsLeft <= 0) {
+      // The write updates `call`, which re-runs this effect: escalate only once
+      if (escalatedRef.current) return
+      escalatedRef.current = true
       onHold()
       setEndedReason('escalated')
-      markCallOutcome(
-        call.campaignId,
-        call,
-        'no_answer',
-        'No answer after 30 seconds — escalated for welfare check.',
-        hazardScore
+      setStage('ended')
+      void saveCall(() =>
+        markCallOutcome(
+          call.campaignId,
+          call,
+          'no_answer',
+          'No answer after 30 seconds — escalated for welfare check.',
+          hazardScore
+        )
       )
-        .catch(() => {})
-        .finally(() => setStage('ended'))
       return
     }
     const timer = setTimeout(() => setSecondsLeft((s) => s - 1), 1000)
@@ -441,6 +476,7 @@ export function VoiceCallModal({
 
   const handleAnswer = async () => {
     onHold()
+    void saveCall(() => markCallAnswered(call.campaignId, call.citizenUid))
     setStage('connected')
     stageRef.current = 'connected'
     setLastSpoken(safeOpening)
@@ -462,16 +498,23 @@ export function VoiceCallModal({
   }
 
   const handleDecline = async () => {
+    escalatedRef.current = true
     stopMic()
     stopAudio()
-    await markCallOutcome(
-      call.campaignId,
-      call,
-      'no_answer',
-      'Call declined during active emergency alert — escalated for welfare check.',
-      hazardScore
-    ).catch(() => {})
-    onClose()
+    onHold()
+    setEndedReason('escalated')
+    setStage('ended')
+    const saved = await saveCall(() =>
+      markCallOutcome(
+        call.campaignId,
+        call,
+        'no_answer',
+        'Call declined during active emergency alert — escalated for welfare check.',
+        hazardScore
+      )
+    )
+    // Stay open when it failed, so the citizen sees that nobody was told
+    if (saved) onClose()
   }
 
   const sendMessage = async (textOverride?: string) => {
@@ -517,7 +560,7 @@ export function VoiceCallModal({
         setLastSpoken(aiReply)
 
         // Fire-and-forget Firestore sync so audio playback is NEVER blocked
-        void updateCallAfterTurn(call.campaignId, call.citizenUid, {
+        void saveCall(() => updateCallAfterTurn(call.campaignId, call.citizenUid, {
           history: fullHistory,
           englishTranslation: json.ai?.english_translation || text,
           triage: json.ai?.triage,
@@ -525,7 +568,7 @@ export function VoiceCallModal({
           aiProvider: json.ai?.provider || 'fallback',
           aiModel: json.ai?.model || 'deterministic-local-rules',
           priorityScore: json.priority_score ?? (nextStatus === 'calling' ? 35 : nextStatus === 'safe' ? 0 : 75),
-        }).catch(() => {})
+        }))
 
         let revealed = false
         const revealState = () => {
@@ -554,6 +597,7 @@ export function VoiceCallModal({
         }
         revealState()
       } else {
+        setSaveState('failed')
         setSending(false)
         sendingRef.current = false
         scheduleAutoListen()
@@ -561,8 +605,10 @@ export function VoiceCallModal({
     } catch {
       const fallbackMsg = 'Network interruption. If you are in immediate danger, dial official emergency services now.'
       setMessages((prev) => [...prev, { role: 'ai', text: fallbackMsg, timestamp: new Date().toISOString() }])
+      setSaveState('failed')
       setSending(false)
       sendingRef.current = false
+      scheduleAutoListen()
     }
   }
 
@@ -613,7 +659,7 @@ export function VoiceCallModal({
   const hangUp = () => {
     stopMic()
     stopAudio()
-    if (done) {
+    if (done || saveState === 'sending' || saveState === 'failed') {
       setEndedReason('completed')
       setStage('ended')
     } else {
@@ -636,6 +682,12 @@ export function VoiceCallModal({
               : `Emergency · ${call.customReason || meta.label}`}
           </p>
         </div>
+
+        {saveState === 'failed' && (
+          <p role="alert" className="mx-5 mt-4 shrink-0 rounded-2xl bg-[#ff3b30] px-4 py-2.5 text-center text-sm font-medium">
+            Your status has not reached the command desk. If you are in danger, call 112 / 911 now.
+          </p>
+        )}
 
         {stage === 'ringing' && (
           <div className={`flex min-h-0 flex-1 flex-col justify-end px-10 pb-14 ${short}pb-5`}>
@@ -719,11 +771,17 @@ export function VoiceCallModal({
         {stage === 'ended' && (
           <div className="flex min-h-0 flex-1 flex-col items-center overflow-y-auto px-8 py-6 text-center [justify-content:safe_center]">
             <p className="text-sm leading-relaxed text-white/75">
-              {endedReason === 'completed'
-                ? lastCallStatus === 'help'
-                  ? 'Your location and details have been sent to the emergency command desk.'
-                  : 'You are recorded as safe for this alert.'
-                : 'The call was not answered. Local responders have been notified for a welfare check.'}
+              {saveState === 'failed'
+                ? 'Responders may not know your status. Contact emergency services directly.'
+                : saveState === 'sending'
+                ? 'Sending your status…'
+                : endedReason === 'escalated'
+                ? 'The call was not answered. Local responders have been notified for a welfare check.'
+                : lastCallStatus === 'help'
+                ? 'Your location and details have been sent to the emergency command desk.'
+                : lastCallStatus === 'safe'
+                ? 'You are recorded as safe for this alert.'
+                : 'Your reply was received, but you are not yet marked safe.'}
             </p>
             <button type="button" onClick={onClose} className="mt-8 w-full cursor-pointer rounded-full bg-white/15 py-3 text-sm font-medium hover:bg-white/25">
               Close

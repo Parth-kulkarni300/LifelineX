@@ -428,6 +428,14 @@ export async function updateCallAfterTurn(
   })
 }
 
+export async function markCallAnswered(campaignId: string, citizenUid: string): Promise<void> {
+  const now = new Date().toISOString()
+  await updateDoc(doc(getFirebaseDb(), 'campaigns', campaignId, 'calls', citizenUid), {
+    answeredAt: now,
+    updatedAt: now,
+  })
+}
+
 export async function markCallOutcome(
   campaignId: string,
   call: CallDoc,
