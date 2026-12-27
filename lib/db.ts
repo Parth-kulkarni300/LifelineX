@@ -530,6 +530,7 @@ export async function markCallOutcome(
 
   await updateDoc(doc(getFirebaseDb(), 'campaigns', campaignId, 'calls', call.citizenUid), {
     status: outcome,
+    ...(outcome === 'safe' ? { priorityQuote: note } : {}),
     triage,
     priorityScore: computePriorityScore(outcome, triage, call.tags || [], hazardScore),
     updatedAt: new Date().toISOString(),

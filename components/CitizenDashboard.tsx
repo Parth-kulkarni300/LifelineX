@@ -242,10 +242,15 @@ export function CitizenDashboard({
   const handleQuickSafe = async () => {
     if (sosActive) {
       await handleClearSos()
-      return
     }
-    if (activeCampaign && activeCall && activeCall.status === 'calling') {
-      await markCallOutcome(activeCampaign.id, activeCall, 'safe', 'Checked in as safe from Home banner.', activeCampaign.hazardScore)
+    if (activeCampaign && activeCall && activeCall.status !== 'safe') {
+      await markCallOutcome(
+        activeCampaign.id,
+        activeCall,
+        'safe',
+        'Citizen confirmed they are safe now.',
+        activeCampaign.hazardScore
+      )
     }
     setSafeToast(true)
     setTimeout(() => setSafeToast(false), 2600)
@@ -512,13 +517,18 @@ export function CitizenDashboard({
                     >
                       Answer AI Call
                     </button>
+                  ) : activeCall?.status === 'safe' ? (
+                    <span className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-300 bg-emerald-50 px-4 py-2 text-xs font-bold text-emerald-700">
+                      <CheckCircle2 className="h-3.5 w-3.5" /> Safe (Verified)
+                    </span>
                   ) : (
                     <button
                       type="button"
                       onClick={handleQuickSafe}
-                      className="cursor-pointer rounded-lg bg-emerald-600 px-4 py-2 text-xs font-bold text-white shadow-sm hover:bg-emerald-700"
+                      className="cursor-pointer rounded-lg bg-emerald-600 px-4 py-2 text-xs font-bold text-white shadow-sm transition hover:bg-emerald-700"
                     >
-                      <CheckCircle2 className="mr-1.5 inline h-3.5 w-3.5" /> Check In as Safe
+                      <CheckCircle2 className="mr-1.5 inline h-3.5 w-3.5" />
+                      {safeToast ? 'Marked Safe' : 'Check In as Safe'}
                     </button>
                   )}
                 </section>
